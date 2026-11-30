@@ -43,7 +43,9 @@ const DexExpenses = (() => {
   const clean = value => String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const amount = value => money(decimalString(value), denomination);
   const headlineAmount = value => amount(value).replace(/([\u20a1$])/, '<span class="expense-currency-mark">$1</span>');
-  const sum = rows => rows.reduce((total, row) => total + decimal(row.amount), 0n);
+  const netAmount = row => decimal(row.net_amount ?? row.amount);
+  const sum = rows => rows.reduce((total, row) => total + netAmount(row), 0n);
+  const spendingRows = value => value.transactions.filter(row => row.classification !== 'unidentified' && ['purchase', 'tax', 'fee', 'refund'].includes(row.kind));
   const category = key => labels[key] || labels.other;
   const categoryName = key => category(key)[I18n.language === 'en' ? 1 : 0];
   const monthName = key => key.length === 4 ? key : new Intl.DateTimeFormat(I18n.locale, {month: 'long', year: 'numeric', timeZone: 'UTC'}).format(new Date(key + '-01T12:00:00Z'));
@@ -55,6 +57,7 @@ const DexExpenses = (() => {
     value.transactions.forEach(row => {
       if (!row.id || !/^\d{4}-\d{2}-\d{2}$/.test(row.date) || !['CRC', 'USD'].includes(row.currency) || typeof row.description !== 'string') throw new Error('Invalid expense');
       decimal(row.amount);
+      if (row.net_amount != null && (row.kind !== 'purchase' || !row.reimbursement_id || netAmount(row) < 0n || netAmount(row) > decimal(row.amount))) throw new Error('Invalid net expense');
     });
     return value;
   }
@@ -80,14 +83,18 @@ const DexExpenses = (() => {
   function cardProduct(card) {
     return ({
       'bac-lifemiles-visa-black': {name: 'BAC LifeMiles Black Visa', short: 'LifeMiles', image: 'card-bac-lifemiles.png'},
-      'bac-amex-blue': {name: 'BAC Blue American Express', short: 'Amex Blue', image: 'card-bac-amex-blue.png'}
+      'bac-amex-blue': {name: 'BAC Blue American Express', short: 'Amex Blue', image: 'card-bac-amex-blue.png'},
+      'bn-dia-a-dia-mastercard': {name: 'BN D\u00eda a D\u00eda Mastercard', short: 'D\u00eda a D\u00eda', image: 'card-bn-dia-a-dia.png'}
     })[card.product] || null;
+  }
+  function issuerLogo(issuer) {
+    return /Nacional/i.test(issuer || '') ? 'brand-bn.svg' : /MultiMoney/i.test(issuer || '') ? 'brand-multimoney.svg' : 'brand-bac.svg';
   }
   function cardMarkup(card, index, value) {
     const product = cardProduct(card);
     const selected = selectedCards.includes(card.id);
     const label = (product?.name || card.issuer || text('Tarjeta', 'Card')) + ' ' + cardName(card, index);
-    return `<button type="button" class="expense-card" data-expense-card="${escapeHTML(card.id)}" aria-pressed="${selected}" aria-label="${escapeHTML(label)}" title="${escapeHTML(label)}"><span class="expense-card-surface">${product ? `<img class="expense-card-art" src="./${product.image}" width="557" height="352" alt="" draggable="false">` : `<span class="expense-card-fallback"><img src="./brand-bac.svg" width="24" height="24" alt="BAC"></span>`}</span><span class="expense-card-label"><strong data-no-translate>${escapeHTML(product?.short || card.issuer || text('Tarjeta', 'Card'))}</strong><small data-no-translate>${escapeHTML(cardName(card, index))}</small></span><strong class="sensitive">${amount(sum(rowsFor(value, card.id)))}</strong></button>`;
+    return `<button type="button" class="expense-card" data-expense-card="${escapeHTML(card.id)}" aria-pressed="${selected}" aria-label="${escapeHTML(label)}" title="${escapeHTML(label)}"><span class="expense-card-surface">${product ? `<img class="expense-card-art" src="./${product.image}" width="557" height="352" alt="" draggable="false">` : `<span class="expense-card-fallback"><img src="./${issuerLogo(card.issuer)}" width="24" height="24" alt=""></span>`}</span><span class="expense-card-label"><strong data-no-translate>${escapeHTML(product?.short || card.issuer || text('Tarjeta', 'Card'))}</strong><small data-no-translate>${escapeHTML(cardName(card, index))}</small></span><strong class="sensitive">${amount(sum(rowsFor(value, card.id)))}</strong></button>`;
   }
   function cardName(card, index = 0) {
     return card?.last4 ? '\u2022\u2022 ' + card.last4 : text('Tarjeta ', 'Card ') + (index + 1);
@@ -110,11 +117,11 @@ const DexExpenses = (() => {
       cursor = next.toISOString().slice(0, 7);
     }
     const banks = value.bank_accounts || [];
-    const rows = value.transactions.filter(row => sources.includes(row.card_id) && ['purchase', 'tax', 'fee', 'refund'].includes(row.kind));
+    const rows = spendingRows(value).filter(row => sources.includes(row.card_id));
     let rate = null;
     try { if (['current', 'stale'].includes(fx?.state) && decimal(fx.crc_per_usd) > 0n) rate = decimal(fx.crc_per_usd); } catch {}
     for (const point of points) {
-      point.values = {}; point.complete = {}; point.estimated = {};
+      point.values = {}; point.complete = {}; point.estimated = {}; point.pending = {};
       point.withheld = (value.withheld_months || []).includes(point.month);
       const active = {};
       for (const unit of ['CRC', 'USD']) {
@@ -124,7 +131,8 @@ const DexExpenses = (() => {
         const missingCard = (value.bank_outflows || []).some(row => identifiers.includes(row.card_id) && row.currency === unit && row.date.startsWith(point.month) && row.card_statement_missing);
         point.complete[unit] = !point.withheld && !missingCard && coverage(value.statements, point.month, identifiers);
         point.values[unit] = !point.withheld && (selected.length || point.complete[unit]) ? sum(selected) : null;
-        point.estimated[unit] = selected.some(row => row.classification === 'unidentified');
+        point.estimated[unit] = selected.some(row => row.reimbursement_id);
+        point.pending[unit] = (value.bank_outflows || []).some(row => identifiers.includes(row.card_id) && row.currency === unit && row.date.startsWith(point.month) && row.classification === 'unidentified');
       }
       if (conversion !== 'separate') {
         const opposite = conversion === 'USD' ? 'CRC' : 'USD';
@@ -133,6 +141,7 @@ const DexExpenses = (() => {
           : (own || 0n) + (!foreign ? 0n : conversion === 'USD' ? foreign * 10n ** 20n / rate : foreign * rate / 10n ** 20n)};
         point.complete = {[conversion]: (!active[conversion] || point.complete[conversion]) && (!active[opposite] || point.complete[opposite]) && point.values[conversion] != null};
         point.estimated = {[conversion]: point.estimated.CRC || point.estimated.USD};
+        point.pending = {[conversion]: point.pending.CRC || point.pending.USD};
       }
     }
     return {points: period === 'all' ? points : points.slice(-Number(period)), currencies, rate, fx};
@@ -140,7 +149,7 @@ const DexExpenses = (() => {
   function monthlyStatus(point, unit) {
     if (point.withheld) return text('Pendiente', 'Pending');
     if (point.values[unit] == null) return text('Sin dato', 'No data');
-    return [point.complete[unit] ? text('Cubierto', 'Covered') : text('Parcial', 'Partial'), point.estimated[unit] ? text('Por confirmar', 'Unconfirmed') : ''].filter(Boolean).join(' \u00b7 ');
+    return [point.complete[unit] ? text('Cubierto', 'Covered') : text('Parcial', 'Partial'), point.estimated[unit] ? text('Neto estimado', 'Estimated net') : '', point.pending?.[unit] ? text('Por confirmar aparte', 'Unconfirmed separately') : ''].filter(Boolean).join(' \u00b7 ');
   }
   function selectMonthlyPoint(index) {
     if (!monthlyModel || hiddenAmounts) return;
@@ -303,7 +312,7 @@ const DexExpenses = (() => {
   }
   function rowsFor(value, card = null) {
     const sources = selectedSources(value);
-    return value.transactions.filter(row => (card ? row.card_id === card : sources.includes(row.card_id)) && row.date.startsWith(month) && row.currency === denomination && ['purchase', 'tax', 'fee', 'refund'].includes(row.kind));
+    return spendingRows(value).filter(row => (card ? row.card_id === card : sources.includes(row.card_id)) && row.date.startsWith(month) && row.currency === denomination);
   }
   function bankRows(value) {
     const sources = selectedSources(value);
@@ -313,8 +322,15 @@ const DexExpenses = (() => {
     const rows = bankRows(value);
     if (!rows.length) return '';
     const unknown = rows.filter(row => row.classification === 'unidentified');
-    const labels = [['expense', text('Gastos identificados', 'Identified spending')], ['unidentified', text('Incluidos por confirmar', 'Included, unconfirmed')], ['own_transfer', text('Entre mis cuentas \u00b7 excluido', 'Own transfers \u00b7 excluded')], ['card_payment', text('Pagos de tarjeta \u00b7 excluido', 'Card payments \u00b7 excluded')], ['investment', text('Inversiones \u00b7 excluido', 'Investments \u00b7 excluded')]];
-    return `<section class="expense-explanation"><h3>${text('Transferencias y cuentas', 'Transfers and accounts')}</h3>${labels.map(([key, label]) => { const items = rows.filter(row => row.classification === key); return items.length ? line(label, amount(sum(items))) : ''; }).join('')}${rows.some(row => row.card_statement_missing) ? `<p class="subtle">${text('Hay pagos de tarjetas sin estado recibido. Se excluyen los pagos; falta cobertura de sus compras.', 'Some card payments have no matching statement. Payments are excluded; their purchases are not fully covered.')}</p>` : ''}${unknown.length ? `<p class="subtle">${text('Estas salidas s\u00ed est\u00e1n incluidas en el total estimado. El estado no permite confirmar su destino o prop\u00f3sito.', 'These outflows are included in the estimated total. The statement does not establish their destination or purpose.')}</p><details class="expense-insight"><summary><span>${text('Destino por confirmar', 'Destination unconfirmed')}</span><strong>${unknown.length}</strong>${icon('chevron-down')}</summary>${transactionRows(unknown)}</details>` : ''}</section>`;
+    const labels = [['expense', text('Cargos bancarios identificados', 'Identified bank charges')], ['unidentified', text('Por confirmar \u00b7 fuera del gasto', 'Unconfirmed \u00b7 outside spending')], ['own_transfer', text('Entre mis cuentas \u00b7 excluido', 'Own transfers \u00b7 excluded')], ['card_payment', text('Pagos de tarjeta \u00b7 excluido', 'Card payments \u00b7 excluded')], ['investment', text('Inversiones \u00b7 excluido', 'Investments \u00b7 excluded')]];
+    return `<section class="expense-explanation"><h3>${text('Transferencias y cuentas', 'Transfers and accounts')}</h3>${labels.map(([key, label]) => { const items = rows.filter(row => row.classification === key); return items.length ? line(label, amount(sum(items))) : ''; }).join('')}${rows.some(row => row.card_statement_missing) ? `<p class="subtle">${text('Hay pagos de tarjetas sin estado recibido. Se excluyen los pagos; falta cobertura de sus compras.', 'Some card payments have no matching statement. Payments are excluded; their purchases are not fully covered.')}</p>` : ''}${unknown.length ? `<details class="expense-insight"><summary><span>${text('Destino por confirmar', 'Destination unconfirmed')}</span><strong>${unknown.length}</strong>${icon('chevron-down')}</summary>${transactionRows(unknown)}</details>` : ''}</section>`;
+  }
+  function reimbursementMarkup(value) {
+    const sources = selectedSources(value);
+    const rows = value.transactions.filter(row => sources.includes(row.card_id) && row.currency === denomination && row.date.startsWith(month));
+    const items = (value.reimbursements || []).filter(item => rows.some(row => item.transaction_ids.includes(row.id)));
+    if (!items.length) return '';
+    return `<details class="expense-reviews" id="expense-reimbursements"><summary>${icon('arrow-left-right')}<span>${text('Abonos coincidentes', 'Matching credits')}</span><strong>${items.length}</strong>${icon('chevron-down')}</summary><div>${items.map(item => `<details class="expense-insight"><summary><span><strong>${text(item.state === 'matched' ? 'Reembolso estimado' : 'Coincidencia ambigua', item.state === 'matched' ? 'Estimated reimbursement' : 'Ambiguous match')}</strong><small>${escapeHTML(dateLabel(item.date, true))}</small></span>${icon('chevron-down')}</summary>${line(text('Abono recibido', 'Credit received'), money(item.amount, item.currency))}${line(text('Cuenta de entrada', 'Receiving account'), escapeHTML(sourceName(value, item.card_id)))}<p class="subtle">${text(item.state === 'matched' ? 'Coincidencia por importe y fecha; no es una confirmaci\u00f3n del banco.' : 'Varias coincidencias posibles. No se ha descontado el abono.', item.state === 'matched' ? 'Amount and date match; not confirmed by the bank.' : 'Multiple possible matches. No credit has been deducted.')}</p>${transactionRows(rows.filter(row => item.transaction_ids.includes(row.id)))}</details>`).join('')}</div></details>`;
   }
   function reviewMarkup(value) {
     const insights = (value.insights || []).filter(item => item.kind !== 'recurring_payment' && item.date.startsWith(month) && item.currency === denomination && selectedSources(value).includes(item.card_id));
@@ -333,7 +349,7 @@ const DexExpenses = (() => {
       if (!groups.has(name)) groups.set(name, {key: name, rows: [], total: 0n});
       const group = groups.get(name);
       group.rows.push(row);
-      group.total += decimal(row.amount);
+      group.total += netAmount(row);
     });
     return [...groups.values()].sort((first, second) => first.total > second.total ? -1 : first.total < second.total ? 1 : first.key.localeCompare(second.key));
   }
@@ -344,7 +360,7 @@ const DexExpenses = (() => {
     if ([currentMonth, previousMonth].some(key => key.slice(0, 4) < firstMonth.slice(0, 4))) return null;
     if ([currentMonth, previousMonth].some(key => (value.withheld_months || []).some(withheld => withheld.startsWith(key)) || !coverage(value.statements, key, cards))) return null;
     if ((value.bank_outflows || []).some(row => row.card_statement_missing && cards.includes(row.card_id) && row.currency === currency && [currentMonth, previousMonth].some(key => row.date.startsWith(key)))) return null;
-    const rows = key => value.transactions.filter(row => cards.includes(row.card_id) && row.date.startsWith(key) && row.currency === currency && ['purchase', 'tax', 'fee', 'refund'].includes(row.kind));
+    const rows = key => spendingRows(value).filter(row => cards.includes(row.card_id) && row.date.startsWith(key) && row.currency === currency);
     const currentRows = rows(currentMonth), previousRows = rows(previousMonth);
     const current = sum(currentRows), prior = sum(previousRows);
     const differences = field => {
@@ -353,7 +369,7 @@ const DexExpenses = (() => {
         const label = field === 'category' ? row.category || 'other' : row.merchant || row.description || 'other';
         const key = field === 'category' ? label : clean(label).replace(/[_*\s]+/g, ' ').trim();
         if (!groups.has(key)) groups.set(key, {key, label, delta: 0n});
-        groups.get(key).delta += direction * decimal(row.amount);
+        groups.get(key).delta += direction * netAmount(row);
       });
       const magnitude = value => value < 0n ? -value : value;
       return [...groups.values()].filter(item => item.delta !== 0n).sort((first, second) => magnitude(first.delta) > magnitude(second.delta) ? -1 : magnitude(first.delta) < magnitude(second.delta) ? 1 : first.key.localeCompare(second.key));
@@ -370,7 +386,7 @@ const DexExpenses = (() => {
     return sorted.map(row => {
       const heading = day !== row.date ? `<h3 class="expense-day">${escapeHTML(dateLabel(row.date, true))}</h3>` : '';
       day = row.date;
-      return `${heading}<button type="button" class="expense-transaction" data-expense-id="${escapeHTML(row.id)}"><span class="expense-symbol" data-category="${escapeHTML(labels[row.category] ? row.category : 'other')}">${icon(category(row.category)[2])}</span><span class="expense-row-name"><strong data-no-translate>${escapeHTML(row.merchant || row.description)}</strong><small>${escapeHTML(categoryName(row.category))}${row.kind === 'refund' ? ' \u00b7 ' + text('Devoluci\u00f3n', 'Refund') : ''}</small></span><strong class="expense-row-amount sensitive">${amount(decimal(row.amount))}</strong>${icon('chevron-right')}</button>`;
+      return `${heading}<button type="button" class="expense-transaction" data-expense-id="${escapeHTML(row.id)}"><span class="expense-symbol" data-category="${escapeHTML(labels[row.category] ? row.category : 'other')}">${icon(category(row.category)[2])}</span><span class="expense-row-name"><strong data-no-translate>${escapeHTML(row.merchant || row.description)}</strong><small>${escapeHTML(categoryName(row.category))}${row.kind === 'refund' ? ' \u00b7 ' + text('Devoluci\u00f3n', 'Refund') : ''}${row.reimbursement_id ? ' \u00b7 ' + text('Neto estimado', 'Estimated net') : ''}</small></span><strong class="expense-row-amount sensitive">${amount(netAmount(row))}</strong>${icon('chevron-right')}</button>`;
     }).join('');
   }
   function bindDetails(container, back = null) {
@@ -380,8 +396,8 @@ const DexExpenses = (() => {
   function updateCenter() {
     const rows = rowsFor(data());
     const selected = selection ? matching(rows).filter(row => (selection.mode === 'categories' ? row.category || 'other' : row.merchant || row.description) === selection.key) : rows;
-    const estimated = selected.some(row => row.classification === 'unidentified');
-    select('.expense-ring-center .caption').textContent = selection ? selection.mode === 'categories' ? categoryName(selection.key) : selection.key : estimated ? text(month.length === 4 ? 'Acumulado estimado' : 'Gasto estimado', month.length === 4 ? 'Estimated year total' : 'Estimated spending') : month.length === 4 ? text('Acumulado registrado', 'Recorded year total') : text('Gasto registrado', 'Recorded spending');
+    const estimated = selected.some(row => row.reimbursement_id);
+    select('.expense-ring-center .caption').textContent = selection ? selection.mode === 'categories' ? categoryName(selection.key) : selection.key : estimated ? text(month.length === 4 ? 'Acumulado neto estimado' : 'Gasto neto estimado', month.length === 4 ? 'Estimated net year total' : 'Estimated net spending') : month.length === 4 ? text('Acumulado identificado', 'Identified year total') : text('Gasto identificado', 'Identified spending');
     select('#expense-total').innerHTML = headlineAmount(sum(selected));
     select('.expense-count').textContent = countLabel(selected.length);
     fitTotal();
@@ -561,7 +577,7 @@ const DexExpenses = (() => {
     const taxes = sum(rows.filter(row => ['tax', 'fee'].includes(row.kind)));
     const refunds = sum(rows.filter(row => row.kind === 'refund'));
     const position = available.indexOf(month);
-    root.innerHTML = `<div class="expense-month-control">${button(text('Mes anterior', 'Previous month'), 'chevron-left', `data-expense-step="-1" ${position === 0 ? 'disabled' : ''}`)}<button type="button" class="expense-month" id="expense-month" data-month="${month}" aria-haspopup="dialog" aria-label="${text('Mes de gastos', 'Spending month')}: ${escapeHTML(monthName(month))}"><span>${escapeHTML(monthName(month))}</span>${icon('chevron-down')}</button>${button(text('Mes siguiente', 'Next month'), 'chevron-right', `data-expense-step="1" ${position === available.length - 1 ? 'disabled' : ''}`)}</div><div class="expense-card-rail" role="group" aria-label="${text('Tarjetas de cr\u00e9dito', 'Credit cards')}">${cards.map((card, index) => cardMarkup(card, index, value)).join('')}</div>
+    root.innerHTML = `<div class="expense-month-control">${button(text('Mes anterior', 'Previous month'), 'chevron-left', `data-expense-step="-1" ${position === 0 ? 'disabled' : ''}`)}<button type="button" class="expense-month" id="expense-month" data-month="${month}" aria-haspopup="dialog" aria-label="${text('Mes de gastos', 'Spending month')}: ${escapeHTML(monthName(month))}"><span>${escapeHTML(monthName(month))}</span>${icon('chevron-down')}</button>${button(text('Mes siguiente', 'Next month'), 'chevron-right', `data-expense-step="1" ${position === available.length - 1 ? 'disabled' : ''}`)}</div><div class="expense-card-rail" data-count="${cards.length}" role="group" aria-label="${text('Tarjetas de cr\u00e9dito', 'Credit cards')}">${cards.map((card, index) => cardMarkup(card, index, value)).join('')}</div>
       <section class="expense-overview" aria-label="${text('Resumen del periodo', 'Period overview')}"><div class="expense-ring-wrap"><canvas id="expense-ring" width="264" height="264" role="img" aria-label="${text(hiddenAmounts ? 'Importes ocultos' : 'Gastos por categor\u00eda', hiddenAmounts ? 'Amounts hidden' : 'Spending by category')}"></canvas><div class="expense-ring-center"><button type="button" id="expense-reset" aria-label="${text('Mostrar total del periodo', 'Show period total')}" title="${text('Mostrar total del periodo', 'Show period total')}"><span class="caption">${text('Gasto registrado', 'Recorded spending')}</span><span id="expense-total" class="sensitive">${headlineAmount(sum(rows))}</span><span class="expense-count">${countLabel(rows.length)}</span></button><div class="segmented expense-currency" role="group" aria-label="${text('Moneda de gastos', 'Spending currency')}">${['CRC', 'USD'].map(unit => `<button type="button" data-expense-currency="${unit}" aria-pressed="${unit === denomination}">${unit}</button>`).join('')}</div></div></div><div class="expense-meta"><span class="expense-source">${escapeHTML([...new Set(statements.map(statement => statement.issuer))].join(' \u00b7 ') || text('Sin informe', 'No statement'))}</span><button type="button" class="expense-coverage" id="expense-coverage" ${sources.length ? '' : 'disabled'}>${icon(covered ? 'calendar-check' : 'circle-alert')}${text(!sources.length ? 'Sin selecci\u00f3n' : covered ? 'Per\u00edodo cubierto' : month.length === 4 ? 'A\u00f1o parcial' : 'Mes parcial', !sources.length ? 'No selection' : covered ? 'Period covered' : month.length === 4 ? 'Partial year' : 'Partial month')}${icon('chevron-right')}</button></div><div class="expense-breakdown">${taxes ? `<span>${text('IVA y cargos', 'Tax & fees')}<strong>${amount(taxes)}</strong></span>` : ''}${refunds ? `<span>${text('Devoluciones', 'Refunds')}<strong>${amount(refunds)}</strong></span>` : ''}</div></section>
       <div class="expense-browser"><div class="expense-views" role="group" aria-label="${text('Agrupar gastos', 'Group expenses')}">${[['categories', text('Categor\u00edas', 'Categories')], ['merchants', text('Comercios', 'Merchants')], ['transactions', text('Movimientos', 'Transactions')]].map(([key, label]) => `<button type="button" data-expense-mode="${key}" aria-pressed="${mode === key}">${label}</button>`).join('')}</div>${button(text('Buscar gastos', 'Search spending'), 'search', `id="expense-search-toggle" aria-expanded="${searching}" aria-controls="expense-search-box"`)}</div>
       <label id="expense-search-box" class="search expense-search" ${searching ? '' : 'hidden'}>${icon('search')}<input id="expense-search" type="search" autocomplete="off" enterkeyhint="search" placeholder="${text('Buscar comercio o movimiento', 'Search merchant or transaction')}" aria-label="${text('Buscar gastos', 'Search spending')}" value="${escapeHTML(query)}"></label><div class="expense-ledger" role="region" aria-label="${text('Detalle de gastos', 'Spending details')}"><div class="expense-analysis"><button type="button" id="expense-compare" ${sources.length ? '' : 'disabled'}>${icon('chart-no-axes-combined')}${text('Comparar', 'Compare')}</button><button type="button" id="expense-recurring" ${sources.length ? '' : 'disabled'}>${icon('repeat')}${text('Recurrentes', 'Recurring')}</button></div>${reviewMarkup(value)}<div id="expense-results"></div></div>`;
@@ -584,6 +600,9 @@ const DexExpenses = (() => {
     select('.expense-overview').append(select('.expense-analysis'));
     const unknown = bankRows(value).filter(row => row.classification === 'unidentified');
     if (unknown.length) select('.expense-ledger').insertAdjacentHTML('afterbegin', `<button type="button" id="expense-unidentified" class="expense-unidentified">${icon('circle-help')}<span>${unknown.length} ${text('por confirmar', 'unconfirmed')}</span><strong class="sensitive">${amount(sum(unknown))}</strong>${icon('chevron-right')}</button>`);
+    if (unknown.length) select('#expense-unidentified span').textContent = `${unknown.length} ${text('por confirmar \u00b7 aparte', 'unconfirmed \u00b7 separate')}`;
+    select('.expense-ledger').insertAdjacentHTML('afterbegin', reimbursementMarkup(value));
+    if (select('#expense-reimbursements')) bindDetails(select('#expense-reimbursements'));
     if (select('#expense-unidentified')) select('#expense-unidentified').addEventListener('click', event => openDetail('expense', {coverage: true}, event.currentTarget));
     all('[data-expense-card]').forEach(control => control.addEventListener('click', () => {
       const card = control.dataset.expenseCard;
@@ -637,8 +656,10 @@ const DexExpenses = (() => {
     if (!statements.length) return false;
     const first = selectedMonth + (selectedMonth.length === 4 ? '-01-01' : '-01');
     const last = selectedMonth.length === 4 ? selectedMonth + '-12-31' : selectedMonth + '-' + new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5)), 0).getDate();
-    return cards.length > 0 && cards.every(card => {
-      let cursor = first;
+    const since = new Map(cardsFor(data()).map(card => [card.id, card.since || '']));
+    const active = cards.filter(card => !(since.get(card) > last));
+    return active.length > 0 && active.every(card => {
+      let cursor = since.get(card) > first ? since.get(card) : first;
       for (const statement of statements.filter(item => item.card_id === card).sort((start, end) => start.start.localeCompare(end.start))) {
         if (statement.start > cursor) return false;
         if (statement.end >= last) return true;
@@ -663,7 +684,7 @@ const DexExpenses = (() => {
       chartGroups = groups;
       container.innerHTML = `<div class="detail-heading"><h2 id="detail-title">${text('Por categor\u00eda', 'By category')}</h2></div><p class="subtle">${escapeHTML(monthName(month))} \u00b7 ${denomination}</p><div class="expense-distribution-chart"><canvas id="expense-ring" width="264" height="264" role="img" aria-label="${text(hiddenAmounts ? 'Importes ocultos' : 'Distribuci\u00f3n de gastos positivos por categor\u00eda', hiddenAmounts ? 'Amounts hidden' : 'Positive spending distribution by category')}"></canvas><div class="expense-distribution-total"><span class="caption">${positive !== net ? text('Importes positivos', 'Positive amounts') : text('Gasto estimado', 'Estimated spending')}</span><strong class="sensitive">${amount(positive)}</strong></div></div>${positive !== net ? `<div class="expense-distribution-refunds">${line(text('Categor\u00edas con devoluci\u00f3n neta', 'Categories with net refunds'), amount(net - positive))}${line(text('Gasto neto', 'Net spending'), amount(net))}</div>` : ''}<div class="expense-distribution-list">${groups.map(group => `<button type="button" data-expense-distribution-group="${escapeHTML(group.key)}"><span class="expense-symbol" data-category="${escapeHTML(group.key)}">${icon(category(group.key)[2])}</span><span>${escapeHTML(categoryName(group.key))}<small>${hiddenAmounts || group.total <= 0n || !positive ? '' : (Number(group.total * 1000n / positive) / 10).toLocaleString(I18n.locale) + '%'}</small></span><strong class="sensitive">${amount(group.total)}</strong>${icon('chevron-right')}</button>`).join('')}</div>`;
       const openGroup = (key, source = select('#expense-ring')) => openDetail('expense', {group: key, mode: 'categories', unfiltered: true, back: {distribution: true}}, source);
-      if (positive === net && !rows.some(row => row.classification === 'unidentified')) select('.expense-distribution-total .caption').textContent = text('Gasto registrado', 'Recorded spending');
+      if (positive === net) select('.expense-distribution-total .caption').textContent = rows.some(row => row.reimbursement_id) ? text('Gasto neto estimado', 'Estimated net spending') : text('Gasto identificado', 'Identified spending');
       container.querySelectorAll('[data-expense-distribution-group]').forEach(control => control.addEventListener('click', () => openGroup(control.dataset.expenseDistributionGroup, control)));
       paintChart(openGroup);
       fitTotal();
@@ -696,13 +717,15 @@ const DexExpenses = (() => {
       const sources = selectedSources(value);
       const statements = value.statements.filter(statement => sources.includes(statement.card_id) && statement.start.slice(0, month.length) <= month && statement.end.slice(0, month.length) >= month);
       const periods = month.length === 4 ? Array.from({length: 12}, (_, index) => month + '-' + String(index + 1).padStart(2, '0')) : [];
-      container.innerHTML = `<div class="detail-heading"><h2 id="detail-title">${escapeHTML(monthName(month))}</h2></div><p class="subtle">${text('Cobertura de los estados recibidos. Incluye salidas pendientes de identificar como gasto estimado. No incluye efectivo ni se estiman meses faltantes.', 'Coverage of received statements. Unidentified outflows are included as estimated spending. Excludes cash and does not estimate missing months.')}</p>${periods.length ? `<div class="expense-year-coverage">${periods.map(key => { const complete = coverage(statements, key, sources) && !bankRows(value).some(row => row.card_statement_missing && row.date.startsWith(key)); return line(escapeHTML(monthName(key)), text((value.withheld_months || []).includes(key) ? 'Pendiente' : complete ? 'Completo' : statements.some(item => item.start.slice(0, 7) <= key && item.end.slice(0, 7) >= key) ? 'Parcial' : 'Sin cobertura', (value.withheld_months || []).includes(key) ? 'Pending' : complete ? 'Complete' : statements.some(item => item.start.slice(0, 7) <= key && item.end.slice(0, 7) >= key) ? 'Partial' : 'No coverage')); }).join('')}</div>` : statements.map(statement => `<div class="expense-statement"><img src="./${statement.source === 'multimoney' ? 'brand-multimoney.svg' : 'brand-bac.svg'}" width="36" height="36" alt=""><div><strong data-no-translate>${escapeHTML(sourceName(value, statement.card_id))}</strong><p>${escapeHTML(dateLabel(statement.start))} \u2013 ${escapeHTML(dateLabel(statement.end, true))}</p></div></div>`).join('')}${bankBreakdown(value)}`;
+      container.innerHTML = `<div class="detail-heading"><h2 id="detail-title">${escapeHTML(monthName(month))}</h2></div><p class="subtle">${text('Gasto identificado neto de reembolsos estimados. Movimientos por confirmar aparte. Cobertura limitada a los estados recibidos, sin estimar meses faltantes.', 'Identified spending net of estimated reimbursements. Unconfirmed movements shown separately. Coverage is limited to received statements; missing months are not estimated.')}</p>${periods.length ? `<div class="expense-year-coverage">${periods.map(key => { const complete = coverage(statements, key, sources) && !bankRows(value).some(row => row.card_statement_missing && row.date.startsWith(key)); return line(escapeHTML(monthName(key)), text((value.withheld_months || []).includes(key) ? 'Pendiente' : complete ? 'Completo' : statements.some(item => item.start.slice(0, 7) <= key && item.end.slice(0, 7) >= key) ? 'Parcial' : 'Sin cobertura', (value.withheld_months || []).includes(key) ? 'Pending' : complete ? 'Complete' : statements.some(item => item.start.slice(0, 7) <= key && item.end.slice(0, 7) >= key) ? 'Partial' : 'No coverage')); }).join('')}</div>` : statements.map(statement => `<div class="expense-statement"><img src="./${issuerLogo(statement.issuer)}" width="36" height="36" alt=""><div><strong data-no-translate>${escapeHTML(sourceName(value, statement.card_id))}</strong><p>${escapeHTML(dateLabel(statement.start))} \u2013 ${escapeHTML(dateLabel(statement.end, true))}</p></div></div>`).join('')}${bankBreakdown(value)}`;
       bindDetails(container, selection);
     } else if (selection.transaction) {
       const row = value.transactions.find(item => item.id === selection.transaction) || (value.bank_outflows || []).find(item => item.id === selection.transaction);
       if (!row) { closeDetail(); return; }
       const statement = value.statements.find(item => item.id === row.statement_id);
-      container.innerHTML = `<div class="detail-heading"><h2 id="detail-title" data-no-translate>${escapeHTML(row.merchant || row.description)}</h2></div><div class="expense-detail-total sensitive">${money(row.amount, row.currency)}</div>${row.classification === 'unidentified' ? `<p class="subtle">${text('Incluido en el gasto estimado. Destino o prop\u00f3sito por confirmar.', 'Included in estimated spending. Destination or purpose unconfirmed.')}</p>` : ''}${line(text('Fecha', 'Date'), escapeHTML(dateLabel(row.date, true)))}${line(row.source === 'bank' ? text('Cuenta', 'Account') : text('Tarjeta', 'Card'), escapeHTML(sourceName(value, row.card_id)))}${line(text('Categor\u00eda sugerida', 'Suggested category'), escapeHTML(categoryName(row.category)))}${line(text('Moneda', 'Currency'), row.currency)}${line(text('Origen', 'Source'), escapeHTML(statement?.issuer || 'BAC'))}<div class="expense-original"><span class="caption">${text('Descripci\u00f3n del estado', 'Statement description')}</span><p data-no-translate>${escapeHTML(row.description)}</p></div>`;
+      container.innerHTML = `<div class="detail-heading"><h2 id="detail-title" data-no-translate>${escapeHTML(row.merchant || row.description)}</h2></div><div class="expense-detail-total sensitive">${money(row.amount, row.currency)}</div>${row.classification === 'unidentified' ? `<p class="subtle">${text('Fuera del gasto identificado. Destino o prop\u00f3sito por confirmar.', 'Outside identified spending. Destination or purpose unconfirmed.')}</p>` : ''}${line(text('Fecha', 'Date'), escapeHTML(dateLabel(row.date, true)))}${line(row.source === 'bank' ? text('Cuenta', 'Account') : text('Tarjeta', 'Card'), escapeHTML(sourceName(value, row.card_id)))}${line(text('Categor\u00eda sugerida', 'Suggested category'), escapeHTML(categoryName(row.category)))}${line(text('Moneda', 'Currency'), row.currency)}${line(text('Origen', 'Source'), escapeHTML(statement?.issuer || 'BAC'))}<div class="expense-original"><span class="caption">${text('Descripci\u00f3n del estado', 'Statement description')}</span><p data-no-translate>${escapeHTML(row.description)}</p></div>`;
+      const receipt = (value.reimbursements || []).find(item => item.id === row.reimbursement_id);
+      if (receipt) container.insertAdjacentHTML('beforeend', `<section class="expense-explanation"><h3>${text('Reembolso estimado', 'Estimated reimbursement')}</h3>${line(text('Importe descontado', 'Deducted amount'), money(row.reimbursed_amount, row.currency))}${line(text('Neto estimado', 'Estimated net'), money(row.net_amount, row.currency))}${line(text('Abono recibido', 'Credit received'), money(receipt.amount, receipt.currency))}${line(text('Fecha del abono', 'Credit date'), escapeHTML(dateLabel(receipt.date, true)))}${line(text('Cuenta de entrada', 'Receiving account'), escapeHTML(sourceName(value, receipt.card_id)))}<p class="subtle">${text('Coincidencia por importe y fecha; no es una confirmaci\u00f3n del banco.', 'Amount and date match; not confirmed by the bank.')}</p></section>`);
       if (selection.back) {
         container.insertAdjacentHTML('afterbegin', button(text('Volver', 'Back'), 'chevron-left', 'id="expense-back"'));
         select('#expense-back').addEventListener('click', event => openDetail('expense', selection.back, event.currentTarget));
