@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' https://*.googleusercontent.com; connect-src 'self' https://sheets.googleapis.com https://accounts.google.com/gsi/ https://api.coinbase.com; frame-src https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'none'">
-  <meta name="dex-build" content="0.9.0-wealth1">
+  <meta name="dex-build" content="0.9.0-benefits1">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#000000">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -176,7 +176,7 @@
           <label class="setting-row"><span class="setting-icon"><i data-lucide="accessibility"></i></span><span class="setting-label">Reducir movimiento</span><input class="switch" id="motion-setting" type="checkbox" role="switch"></label>
           <label class="setting-row"><span class="setting-icon"><i data-lucide="languages"></i></span><span class="setting-label">Idioma</span><select id="language-setting" aria-label="Idioma"><option value="es" lang="es">Espa&#241;ol</option><option value="en" lang="en">English</option></select></label>
         </div></section>
-        <section class="settings-group"><div class="group-list"><button id="salary-setting" class="setting-row" hidden><span class="setting-icon"><i data-lucide="calendar-days"></i></span><span class="setting-label">Salario mensual<span id="salary-value"></span></span><i data-lucide="chevron-right" class="row-chevron"></i></button></div></section>
+        <section class="settings-group"><div class="group-list"><button id="salary-setting" class="setting-row" hidden><span class="setting-icon"><i data-lucide="calendar-days"></i></span><span class="setting-label">Salario mensual<span id="salary-value"></span></span><i data-lucide="chevron-right" class="row-chevron"></i></button><button id="benefits-setting" class="setting-row" hidden><span class="setting-icon"><i data-lucide="sliders-horizontal"></i></span><span class="setting-label">ESPP y asociación<span id="benefits-value"></span></span><i data-lucide="chevron-right" class="row-chevron"></i></button></div></section>
         <section class="settings-group"><div class="group-header"><h2>Conexiones</h2><span class="small-label">SOLO LECTURA</span></div><div id="automation-jobs"></div><div id="connections-list" class="group-list"></div><p id="automation-state" class="group-footer">Actualizaci&#243;n autom&#225;tica pendiente</p></section>
         <section class="settings-group"><h2>Acerca de DEX</h2><div class="group-list"><div class="setting-row static"><img src="./icon.png" width="30" height="30" alt="" class="about-icon"><span class="setting-label">DEX<span id="about-mode">Vista local</span></span><span class="small-label" data-version>0.1.0</span></div></div><p class="settings-footnote">Acceso local en esta computadora. Sin sincronizaci&#243;n alojada ni recuperaci&#243;n en otro dispositivo todav&#237;a.</p></section>
       </section>

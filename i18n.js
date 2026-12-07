@@ -4,6 +4,23 @@ const I18n = (() => {
   let language = 'es';
   try { if (localStorage.getItem('dex.language') === 'en') language = 'en'; } catch {}
   const catalog = new Map([
+    ['ESPP y asociaci\u00f3n', 'ESPP and association'],
+    ['APORTES', 'CONTRIBUTIONS'],
+    ['Vigente desde', 'Effective from'],
+    ['0 %: sin nuevos aportes. Quincenas: 15 y fin de mes.', '0%: no new contributions. Paydays: 15th and month end.'],
+    ['Corregir saldo ESPP', 'Correct ESPP balance'],
+    ['Corregir saldos de asociaci\u00f3n', 'Correct association balances'],
+    ['Acumulado ESPP al corte (CRC)', 'ESPP balance at cutoff (CRC)'],
+    ['Ahorro personal al corte (CRC)', 'Personal savings at cutoff (CRC)'],
+    ['Aporte patronal al corte (CRC)', 'Employer balance at cutoff (CRC)'],
+    ['Corte al cierre de la fecha elegida, incluida su quincena. Los saldos sustituyen la estimaci\u00f3n; no son aportes adicionales.', 'Cutoff is the end of the selected date, including its payday. Balances replace the estimate; they are not additional contributions.'],
+    ['ESPP conserva el calendario de compras: 19 de febrero y 19 de agosto.', 'ESPP keeps its purchase schedule: February 19 and August 19.'],
+    ['Los porcentajes deben estar entre 0 y 100.', 'Percentages must be between 0 and 100.'],
+    ['La planilla cambi\u00f3. Cierra y actualiza antes de editar.', 'Payroll changed. Close and refresh before editing.'],
+    ['No se pudo guardar. Revisa fechas, porcentajes e importes.', 'Could not save. Check dates, percentages and amounts.'],
+    ['Configuraci\u00f3n de aportes guardada', 'Contribution settings saved'],
+    ['Actualiza el resumen antes de configurar aportes', 'Refresh the summary before configuring contributions'],
+    ['Configurar aportes', 'Configure contributions'],
     ['Copiar resumen patrimonial', 'Copy net worth summary'],
     ['Muestra los importes para copiar el resumen', 'Show amounts to copy the summary'],
     ['Resumen patrimonial copiado', 'Net worth summary copied'],

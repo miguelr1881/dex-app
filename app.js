@@ -668,7 +668,7 @@ function render() {
   renderSummary(); renderAccounts(); renderSettings(); renderPrivacy(); renderAdjustments(); renderPayroll(); renderHistory(); renderPerformance(); renderMarket(); renderAutomation(); setNotice();
   DexPlan.render();
   DexExpenses.render();
-  if (currentDetail && !['adjustment', 'salary', 'planning', 'fire'].includes(currentDetail.kind) && select('#detail').open) renderDetail(currentDetail);
+  if (currentDetail && !['adjustment', 'salary', 'benefits', 'planning', 'fire'].includes(currentDetail.kind) && select('#detail').open) renderDetail(currentDetail);
   icons();
   if (Portal.enabled) {
     all('[data-new-adjustment], #salary-setting').forEach(button => { button.disabled = !snapshot.remote_editing?.enabled; });
@@ -695,7 +695,7 @@ function renderRemoteEdits() {
   const pendingRequests = requests.filter(item => item.state === 'pending');
   const recent = requests.filter(item => item.state !== 'pending').slice(-3);
   const labels = {pending: 'Pendiente de la pr\u00f3xima ejecuci\u00f3n diaria', applied: 'Aplicado', conflict: 'No aplicado: cambi\u00f3 en otra sesi\u00f3n. Revisa y vuelve a editar.', invalid: 'No aplicado: datos no v\u00e1lidos. Revisa y vuelve a editar.'};
-  container.innerHTML = [...pendingRequests, ...recent].map(item => `<p class="subtle">${escapeHTML(I18n.translate(item.kind === 'salary' ? 'Salario mensual' : item.kind === 'planning' ? 'Plan' : 'Resta'))}: ${escapeHTML(I18n.translate(labels[item.state] || labels.invalid))}</p>`).join('');
+  container.innerHTML = [...pendingRequests, ...recent].map(item => `<p class="subtle">${escapeHTML(I18n.translate(item.kind === 'salary' ? 'Salario mensual' : item.kind === 'benefits' ? 'ESPP y asociaci\u00f3n' : item.kind === 'planning' ? 'Plan' : 'Resta'))}: ${escapeHTML(I18n.translate(labels[item.state] || labels.invalid))}</p>`).join('');
   container.hidden = !requests.length;
 }
 async function queueRemoteChange(kind, change) {
@@ -1273,10 +1273,13 @@ function renderPayroll() {
   const payroll = snapshot.payroll;
   select('#payroll-section').hidden = !payroll?.configured;
   select('#salary-setting').hidden = !payroll?.configured;
+  select('#benefits-setting').hidden = !payroll?.configured;
+  select('#benefits-setting').disabled = !payroll?.benefits_editable || (Portal.enabled && !snapshot.remote_editing?.enabled);
   select('#estimated-net-worth').hidden = !payroll?.configured || currency !== 'CRC';
   if (!payroll?.configured) return;
   select('#estimated-net-worth').innerHTML = `<span class="small-label">Incluyendo proyecci\u00f3n de planilla</span><strong class="sensitive">${snapshot.estimated_total_crc == null ? 'Pendiente de conciliaci\u00f3n' : money(snapshot.estimated_total_crc, 'CRC')}</strong>`;
   select('#salary-value').innerHTML = money(payroll.monthly_salary, 'CRC');
+  select('#benefits-value').textContent = `ESPP ${payrollRate('espp')} \u00b7 ${payrollRate('personal')} / ${payrollRate('employer')}`;
   const value = (id, crc) => {
     if (currency !== 'TOTAL') return money(crc, 'CRC');
     const items = selectedTotal().items.filter(row => id === 'payroll-association' ? row.source === 'asociacion' : row.id === id);
@@ -1286,22 +1289,63 @@ function renderPayroll() {
   select('#payroll-unit').textContent = currency === 'TOTAL' ? 'USD' : 'CRC';
   select('#payroll-list').innerHTML = `<button class="adjustment-row" data-payroll="espp">${icon('briefcase-business')}<span>ESPP<small>Compra ${escapeHTML(dateLabel(payroll.espp.next_purchase_on, true))}</small></span><strong class="sensitive">${value('payroll-espp', payroll.espp.estimated_accumulated_crc)}</strong>${icon('chevron-right')}</button><button class="adjustment-row" data-payroll="association">${icon('building-2')}<span>Asociaci\u00f3n<small>Base ${escapeHTML(dateLabel(payroll.association.confirmed_as_of))} \u00b7 proyectado a hoy</small></span><strong class="sensitive">${value('payroll-association', payroll.association.estimated_total)}</strong>${icon('chevron-right')}</button>${payroll.espp.pending_transfers.length ? `<p class="form-error">${payroll.espp.pending_transfers.length} compra(s) ESPP en tr\u00e1nsito, pendiente(s) de conciliar con IBKR.</p>` : ''}`;
 }
+function payrollRate(key) {
+  const value = (snapshot.payroll.rates || {espp: '15', personal: '5', employer: '5.33'})[key];
+  const trimmed = String(value).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  return (I18n.locale.startsWith('en') ? trimmed : trimmed.replace('.', ',')) + '%';
+}
+function renderBenefitsForm() {
+  const payroll = snapshot.payroll;
+  const revision = payroll.revision;
+  const requested = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Costa_Rica', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
+  const scheduled = payroll.scheduled_benefits;
+  const rates = scheduled || payroll.rates;
+  select('#detail-eyebrow').textContent = I18n.translate('APORTES');
+  const fields = [['espp', 'ESPP'], ['personal', 'Asociaci\u00f3n personal'], ['employer', 'Asociaci\u00f3n patronal']].map(([key, label]) => `<label>${I18n.translate(label)} (%)<input id="benefit-${key}" required inputmode="decimal" autocomplete="off" pattern="[0-9]+([.,][0-9]{1,4})?" value="${escapeHTML(rates[key])}"></label>`).join('');
+  select('#detail-content').innerHTML = `<h2 id="detail-title">${I18n.translate('ESPP y asociaci\u00f3n')}</h2><form id="benefits-form" class="adjustment-form">${fields}<label>${I18n.translate('Vigente desde')}<input id="benefit-date" type="date" required min="${requested}" value="${scheduled?.effective_on >= requested ? scheduled.effective_on : requested}"></label><p class="subtle">${I18n.translate('0 %: sin nuevos aportes. Quincenas: 15 y fin de mes.')}</p><label class="benefits-toggle"><span>${I18n.translate('Corregir saldo ESPP')}</span><input id="benefit-espp-correct" type="checkbox" aria-controls="benefit-espp-fields"></label><div id="benefit-espp-fields" hidden><label>${I18n.translate('Acumulado ESPP al corte (CRC)')}<input id="benefit-espp-balance" disabled required inputmode="decimal" autocomplete="off" pattern="[0-9]+([.,][0-9]{1,2})?"></label></div><label class="benefits-toggle"><span>${I18n.translate('Corregir saldos de asociaci\u00f3n')}</span><input id="benefit-association-correct" type="checkbox" aria-controls="benefit-association-fields"></label><div id="benefit-association-fields" hidden><label>${I18n.translate('Ahorro personal al corte (CRC)')}<input id="benefit-personal-balance" disabled required inputmode="decimal" autocomplete="off" pattern="[0-9]+([.,][0-9]{1,2})?"></label><label>${I18n.translate('Aporte patronal al corte (CRC)')}<input id="benefit-employer-balance" disabled required inputmode="decimal" autocomplete="off" pattern="[0-9]+([.,][0-9]{1,2})?"></label></div><p id="benefit-balance-note" class="subtle" hidden>${I18n.translate('Corte al cierre de la fecha elegida, incluida su quincena. Los saldos sustituyen la estimaci\u00f3n; no son aportes adicionales.')}</p><p class="subtle">${I18n.translate('ESPP conserva el calendario de compras: 19 de febrero y 19 de agosto.')}</p><p id="benefits-error" class="form-error" role="alert" hidden></p><div class="form-actions"><button class="primary-action" type="submit">${icon('check')}${I18n.translate('Guardar')}</button></div></form>`;
+  for (const key of ['espp', 'association']) select(`#benefit-${key}-correct`).addEventListener('change', event => {
+    select(`#benefit-${key}-fields`).hidden = !event.target.checked;
+    all(`#benefit-${key}-fields input`).forEach(input => { input.disabled = !event.target.checked; });
+    select('#benefit-balance-note').hidden = !select('#benefit-espp-correct').checked && !select('#benefit-association-correct').checked;
+  });
+  select('#benefits-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (savingSalary) return;
+    savingSalary = true;
+    select('#benefits-form button').disabled = true;
+    select('#benefits-error').hidden = true;
+    const value = id => select(id).value.trim().replace(',', '.');
+    try {
+      const change = {revision, requested_on: requested, effective_on: value('#benefit-date'), espp: value('#benefit-espp'), personal: value('#benefit-personal'), employer: value('#benefit-employer')};
+      if (['espp', 'personal', 'employer'].some(key => decimal(change[key]) < 0n || decimal(change[key]) > decimal('100'))) throw new Error(I18n.translate('Los porcentajes deben estar entre 0 y 100.'));
+      if (select('#benefit-espp-correct').checked) change.espp_balance = value('#benefit-espp-balance');
+      if (select('#benefit-association-correct').checked) change.association = {personal: value('#benefit-personal-balance'), employer: value('#benefit-employer-balance')};
+      if (Portal.enabled) { await queueRemoteChange('benefits', change); return; }
+      const response = await fetch('/api/payroll/benefits', {method: 'POST', headers: {'X-DEX-Client': 'pwa', 'Content-Type': 'application/json'}, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(12000), body: JSON.stringify(change)});
+      if (!response.ok) throw new Error(I18n.translate(response.status === 409 ? 'La planilla cambi\u00f3. Cierra y actualiza antes de editar.' : 'No se pudo guardar. Revisa fechas, porcentajes e importes.'));
+      const data = await response.json(); validateSnapshot(data); snapshot = data;
+      closeSheet(); currentDetail = null; render(); showToast(I18n.translate('Configuraci\u00f3n de aportes guardada'));
+    } catch (error) { if (select('#benefits-error')) { select('#benefits-error').hidden = false; select('#benefits-error').textContent = error.message; } }
+    finally { savingSalary = false; if (select('#benefits-form button')) select('#benefits-form button').disabled = false; }
+  });
+}
 function renderPayrollDetail(kind) {
   const payroll = snapshot.payroll;
   select('#detail-eyebrow').textContent = 'PLANILLA \u00b7 CRC';
   if (kind === 'association') {
     const association = payroll.association;
-    select('#detail-content').innerHTML = `<h2 id="detail-title">Asociaci\u00f3n</h2><p class="coverage-text">Saldo registrado al ${escapeHTML(dateLabel(association.confirmed_as_of, true))}</p>${line('Ahorro personal', money(association.confirmed_personal, 'CRC'))}${line('Aporte patronal', money(association.confirmed_employer, 'CRC'))}<div class="detail-block"><h3>Por quincena</h3>${line('Personal \u00b7 5%', money(payroll.per_payday.personal, 'CRC'))}${line('Patronal \u00b7 5,33%', money(payroll.per_payday.employer, 'CRC'))}</div><div class="detail-block"><h3>Proyectado a hoy</h3>${line('Personal', money(association.estimated_personal, 'CRC'))}${line('Patronal', money(association.estimated_employer, 'CRC'))}${line('Total', money(association.estimated_total, 'CRC'))}</div><p class="detail-callout">Sin intereses, retiros ni rendimientos estimados. Disponibilidad del aporte patronal por confirmar.</p>`;
+    select('#detail-content').innerHTML = `<h2 id="detail-title">Asociaci\u00f3n</h2><p class="coverage-text">Saldo registrado al ${escapeHTML(dateLabel(association.confirmed_as_of, true))}</p>${line('Ahorro personal', money(association.confirmed_personal, 'CRC'))}${line('Aporte patronal', money(association.confirmed_employer, 'CRC'))}<div class="detail-block"><h3>Por quincena</h3>${line(`${I18n.translate('Personal')} \u00b7 ${escapeHTML(payrollRate('personal'))}`, money(payroll.per_payday.personal, 'CRC'))}${line(`${I18n.translate('Patronal')} \u00b7 ${escapeHTML(payrollRate('employer'))}`, money(payroll.per_payday.employer, 'CRC'))}</div><div class="detail-block"><h3>Proyectado a hoy</h3>${line('Personal', money(association.estimated_personal, 'CRC'))}${line('Patronal', money(association.estimated_employer, 'CRC'))}${line('Total', money(association.estimated_total, 'CRC'))}</div><p class="detail-callout">Sin intereses, retiros ni rendimientos estimados. Disponibilidad del aporte patronal por confirmar.</p>`;
   } else {
     const espp = payroll.espp;
-    select('#detail-content').innerHTML = `<h2 id="detail-title">ESPP</h2><p class="small-label">Acumulado estimado del ciclo</p><p class="detail-balance">${money(espp.estimated_accumulated_crc, 'CRC')}</p>${line('Por quincena \u00b7 15%', money(payroll.per_payday.espp, 'CRC'))}${line('Pr\u00f3xima compra', escapeHTML(dateLabel(espp.next_purchase_on, true)))}${line('Compras anuales', '19 febrero \u00b7 19 agosto')}<p class="coverage-text">Rebajos los d\u00edas 15 y \u00faltimo de mes. El importe en CRC es una estimaci\u00f3n de planilla, no efectivo confirmado en USD.</p>${espp.pending_transfers.length ? `<div class="detail-block"><h3>En tr\u00e1nsito a IBKR</h3>${espp.pending_transfers.map(item => line(dateLabel(item.purchase_on, true), money(item.amount_crc, 'CRC'))).join('')}</div>` : ''}<p class="detail-callout">En la fecha de compra comienza un ciclo en cero. El anterior queda pendiente de conciliaci\u00f3n: no es un gasto ni se vuelve a sumar a las acciones de IBKR.</p>`;
+    select('#detail-content').innerHTML = `<h2 id="detail-title">ESPP</h2><p class="small-label">Acumulado estimado del ciclo</p><p class="detail-balance">${money(espp.estimated_accumulated_crc, 'CRC')}</p>${line(`${I18n.translate('Por quincena')} \u00b7 ${escapeHTML(payrollRate('espp'))}`, money(payroll.per_payday.espp, 'CRC'))}${line('Pr\u00f3xima compra', escapeHTML(dateLabel(espp.next_purchase_on, true)))}${line('Compras anuales', '19 febrero \u00b7 19 agosto')}<p class="coverage-text">Rebajos los d\u00edas 15 y \u00faltimo de mes. El importe en CRC es una estimaci\u00f3n de planilla, no efectivo confirmado en USD.</p>${espp.pending_transfers.length ? `<div class="detail-block"><h3>En tr\u00e1nsito a IBKR</h3>${espp.pending_transfers.map(item => line(dateLabel(item.purchase_on, true), money(item.amount_crc, 'CRC'))).join('')}</div>` : ''}<p class="detail-callout">En la fecha de compra comienza un ciclo en cero. El anterior queda pendiente de conciliaci\u00f3n: no es un gasto ni se vuelve a sumar a las acciones de IBKR.</p>`;
   }
+  if (payroll.benefits_editable) select('#detail-content').insertAdjacentHTML('beforeend', `<div class="form-actions"><button id="benefits-edit" class="text-action" type="button" ${Portal.enabled && !snapshot.remote_editing?.enabled ? 'disabled' : ''}>${icon('sliders-horizontal')}${I18n.translate('Configurar aportes')}</button></div>`);
 }
 function renderSalaryForm() {
   const payroll = snapshot.payroll;
   const revision = payroll.revision;
   select('#detail-eyebrow').textContent = 'PLANILLA';
-  select('#detail-content').innerHTML = `<h2 id="detail-title">Salario mensual</h2><form id="salary-form" class="adjustment-form"><label>Salario bruto \u00b7 CRC<input id="salary-amount" required inputmode="decimal" autocomplete="off" pattern="[0-9]+([.,][0-9]{1,2})?" value="${escapeHTML(payroll.scheduled_salary?.monthly_salary || payroll.monthly_salary)}"></label><p class="subtle">Vigente desde la siguiente quincena. Los aportes anteriores se conservan.</p>${payroll.scheduled_salary ? `<p class="subtle">Cambio programado: ${escapeHTML(dateLabel(payroll.scheduled_salary.effective_on, true))}</p>` : ''}${line('ESPP', '15%')}${line('Asociaci\u00f3n personal', '5%')}${line('Asociaci\u00f3n patronal', '5,33%')}<p id="salary-error" class="form-error" role="alert" hidden></p><div class="form-actions"><button class="primary-action" type="submit">${icon('check')}Guardar</button></div></form>`;
+  select('#detail-content').innerHTML = `<h2 id="detail-title">Salario mensual</h2><form id="salary-form" class="adjustment-form"><label>Salario bruto \u00b7 CRC<input id="salary-amount" required inputmode="decimal" autocomplete="off" pattern="[0-9]+([.,][0-9]{1,2})?" value="${escapeHTML(payroll.scheduled_salary?.monthly_salary || payroll.monthly_salary)}"></label><p class="subtle">Vigente desde la siguiente quincena. Los aportes anteriores se conservan.</p>${payroll.scheduled_salary ? `<p class="subtle">Cambio programado: ${escapeHTML(dateLabel(payroll.scheduled_salary.effective_on, true))}</p>` : ''}${line('ESPP', escapeHTML(payrollRate('espp')))}${line('Asociaci\u00f3n personal', escapeHTML(payrollRate('personal')))}${line('Asociaci\u00f3n patronal', escapeHTML(payrollRate('employer')))}<p id="salary-error" class="form-error" role="alert" hidden></p><div class="form-actions"><button class="primary-action" type="submit">${icon('check')}Guardar</button></div></form>`;
   select('#salary-form').addEventListener('submit', async event => {
     event.preventDefault();
     if (savingSalary) return;
@@ -1394,6 +1438,8 @@ function renderDetail(detail) {
     container.innerHTML = `<h2 id="detail-title">Sobre las ganancias</h2><p class="coverage-text">Valor de tus posiciones abiertas menos lo que costaron, seg\u00fan el \u00faltimo informe de IBKR. Son ganancias o p\u00e9rdidas que a\u00fan no se han realizado vendiendo.</p>${line('Precio', 'Importe por acci\u00f3n')}${line('Valor', 'Importe total de la posici\u00f3n')}${line('Porcentaje', 'Ganancia dividida entre costo')}<p class="detail-callout">No incluye ventas anteriores ni dividendos. Los precios corresponden a la fecha del informe, no a cotizaciones en vivo. BTC sigue pendiente de datos reales.</p>`;
   } else if (detail.kind === 'salary') {
     renderSalaryForm();
+  } else if (detail.kind === 'benefits') {
+    renderBenefitsForm();
   } else if (detail.kind === 'payroll') {
     renderPayrollDetail(detail.id);
   } else if (detail.kind === 'adjustment') {
@@ -1453,7 +1499,8 @@ function renderDetail(detail) {
 }
 function openDetail(kind, id, source) {
   if (!snapshot) return;
-  if (Portal.enabled && ['salary', 'adjustment', 'planning'].includes(kind)) {
+  if (kind === 'benefits' && !snapshot.payroll?.benefits_editable) { showToast(I18n.translate('Actualiza el resumen antes de configurar aportes')); return; }
+  if (Portal.enabled && ['salary', 'benefits', 'adjustment', 'planning'].includes(kind)) {
     if (!snapshot.remote_editing?.enabled) { showToast('Edici\u00f3n remota no disponible. Actualiza el resumen.'); return; }
     if (!Portal.canEdit) {
       location.hash = 'ajustes';
@@ -1630,6 +1677,7 @@ document.addEventListener('click', event => {
   const payroll = event.target.closest('[data-payroll]');
   if (payroll) openDetail('payroll', payroll.dataset.payroll);
   else if (event.target.closest('#salary-setting')) openDetail('salary');
+  else if (event.target.closest('#benefits-setting, #benefits-edit')) openDetail('benefits');
   else if (event.target.closest('[data-new-adjustment]')) openDetail('adjustment');
   else if (adjustment) openDetail('adjustment', adjustment.dataset.adjustment);
   else if (account) openDetail('account', account.dataset.account, account);

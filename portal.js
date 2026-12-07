@@ -120,7 +120,7 @@ const Portal = (() => {
       if (row.length !== 2 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(row[0]) || typeof row[1] !== 'string' || row[1].length > 4096) throw new Error('Invalid request queue');
       let command;
       try { command = JSON.parse(row[1]); } catch { command = {}; }
-      return {id: row[0], text: row[1], kind: ['salary', 'adjustment', 'planning'].includes(command?.kind) ? command.kind : 'unknown'};
+      return {id: row[0], text: row[1], kind: ['salary', 'benefits', 'adjustment', 'planning'].includes(command?.kind) ? command.kind : 'unknown'};
     });
   }
   async function summary() {
@@ -187,7 +187,7 @@ const Portal = (() => {
     if (submitting) throw new Error(I18n.translate('Ya hay un env\u00edo en curso.'));
     const current = generation;
     const text = JSON.stringify({version: 1, kind, change});
-    if (text.length > 4096 || !['salary', 'adjustment', 'planning'].includes(kind)) throw new Error('Invalid change');
+    if (text.length > 4096 || !['salary', 'benefits', 'adjustment', 'planning'].includes(kind)) throw new Error('Invalid change');
     const identifier = attempts.get(text) || crypto.randomUUID();
     attempts.set(text, identifier);
     submitting = true;
@@ -197,7 +197,7 @@ const Portal = (() => {
       const existing = rows.find(row => row.text === text);
       if (existing) return {id: existing.id, queued: true};
       if (rows.length >= queueLimit) throw new Error(I18n.translate('Se alcanz\u00f3 el l\u00edmite de solicitudes.'));
-      if (rows.some(row => row.kind === kind && !receipts.some(receipt => receipt.id === row.id))) throw new Error(I18n.translate('Hay un cambio pendiente. Actualiza antes de editar de nuevo.'));
+      if (rows.some(row => (row.kind === kind || (['salary', 'benefits'].includes(kind) && ['salary', 'benefits'].includes(row.kind))) && !receipts.some(receipt => receipt.id === row.id))) throw new Error(I18n.translate('Hay un cambio pendiente. Actualiza antes de editar de nuevo.'));
       if (current !== generation) throw new Error('Session ended');
       await request('DEX_solicitudes!A:B', {write: true, body: {majorDimension: 'ROWS', values: [[identifier, text]]}});
       return {id: identifier, queued: true};

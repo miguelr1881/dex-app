@@ -1,6 +1,6 @@
 # DEX Web
 
-Build: 0.9.0-wealth1. GitHub Pages interface with optional encrypted summary reading.
+Build: 0.9.0-benefits1. GitHub Pages interface with optional encrypted summary reading.
 The private daily workflow publishes only data/dex-snapshot.json (AES-256-GCM).
 Never upload a decryption key, credentials, private source or plaintext financial data.
 
@@ -21,6 +21,12 @@ positions, aggregate deductions and applicable estimates, with dates and restric
 It excludes card spending, transactions, account identifiers and custom account names.
 Amounts must be visible first. Copying is local and never sends data to an AI service;
 pasting elsewhere shares those financial amounts with the destination you choose.
+
+Settings > ESPP and association edits contribution percentages with an effective
+date, and optionally replaces CRC balance estimates at that day's end. Zero percent
+stops new contributions without erasing existing balances. Existing ESPP purchase
+dates (February 19 and August 19) and paydays (15th and month end) remain unchanged.
+Private workflow processing and Google edit consent are required to apply changes.
 
 FIRE uses current selected net worth without assumed future contributions. House
 cash/mortgage scenarios are illustrative, not financial advice. Restricted ROP

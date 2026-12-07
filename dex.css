@@ -288,6 +288,11 @@ main { max-width: 720px; margin: 0 auto; position: relative; }
 .icon-button.tinted { color: var(--tint); }
 .icon-button.tinted::before { background: rgba(74, 141, 255, .16); }
 .icon-button.danger { color: var(--down); }
+.adjustment-form .benefits-toggle { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
+.adjustment-form .benefits-toggle input[type="checkbox"] { width: 24px; height: 24px; min-height: 24px; padding: 0; flex: none; accent-color: var(--tint); }
+#benefits-form input[type="date"] { min-width: 0; width: 100%; box-sizing: border-box; }
+#benefit-association-fields { display: grid; gap: 16px; }
+#benefit-association-fields[hidden] { display: none; }
 .icon-button.danger::before { background: rgba(255, 91, 79, .16); }
 .top-actions .icon-button { isolation: isolate; }
 #refresh.spinning svg { animation: spin .8s linear infinite; }
