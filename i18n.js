@@ -4,6 +4,11 @@ const I18n = (() => {
   let language = 'es';
   try { if (localStorage.getItem('dex.language') === 'en') language = 'en'; } catch {}
   const catalog = new Map([
+    ['Copiar resumen patrimonial', 'Copy net worth summary'],
+    ['Muestra los importes para copiar el resumen', 'Show amounts to copy the summary'],
+    ['Resumen patrimonial copiado', 'Net worth summary copied'],
+    ['No se pudo copiar. Intenta de nuevo desde DEX.', 'Could not copy. Try again from DEX.'],
+    ['Disponibilidad no confirmada', 'Availability unconfirmed'],
     ['Bajar', 'Decrease'], ['Subir', 'Increase'],
     ['Supuestos de proyecci\u00f3n, no tasas contratadas ni rendimientos garantizados.', 'Projection assumptions, not contractual rates or guaranteed returns.'],
     ['Proyecci\u00f3n base', 'Base projection'], ['Capital y aportes', 'Capital and contributions'], ['Inicial', 'Initial'], ['Aportado', 'Contributed'],

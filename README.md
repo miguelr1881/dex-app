@@ -1,6 +1,6 @@
 # DEX Web
 
-Build: 0.9.0-expenses17. GitHub Pages interface with optional encrypted summary reading.
+Build: 0.9.0-wealth1. GitHub Pages interface with optional encrypted summary reading.
 The private daily workflow publishes only data/dex-snapshot.json (AES-256-GCM).
 Never upload a decryption key, credentials, private source or plaintext financial data.
 
@@ -15,6 +15,12 @@ unpaired reading. Tokens remain in memory. Signing out of Google keeps device
 reading; Forget device removes the local key and encrypted copy.
 Edit requests wait for the daily writer or a manual private workflow run.
 Public ciphertext may remain in Git history; key rotation cannot revoke old copies.
+
+The copy icon beside Net worth copies only the selected wealth summary: balances,
+positions, aggregate deductions and applicable estimates, with dates and restrictions.
+It excludes card spending, transactions, account identifiers and custom account names.
+Amounts must be visible first. Copying is local and never sends data to an AI service;
+pasting elsewhere shares those financial amounts with the destination you choose.
 
 FIRE uses current selected net worth without assumed future contributions. House
 cash/mortgage scenarios are illustrative, not financial advice. Restricted ROP

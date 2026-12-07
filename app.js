@@ -522,7 +522,78 @@ function renderDistribution(accounts) {
   selectAllocation(entries.some(item => item.name === allocationSelected) ? allocationSelected : entries[0]?.name);
   icons();
 }
+function wealthSummaryText() {
+  if (!snapshot || hiddenAmounts) return '';
+  const english = I18n.locale.startsWith('en');
+  const label = (spanish, translated) => english ? translated : spanish;
+  const amount = (value, unit) => value == null ? label('No disponible', 'Unavailable') : `${money(value, unit)} ${unit}`;
+  const date = value => /^\d{4}-\d{2}-\d{2}(?:T[0-9:.+-]+Z?)?$/.test(value || '') ? value : label('Fecha pendiente', 'Date unavailable');
+  const combined = currency === 'TOTAL';
+  const unit = combined ? 'USD' : currency;
+  const total = selectedTotal();
+  const accounts = snapshot.accounts.filter(account => combined ? !excludedSources.has(account.source) : account.currency === currency);
+  const lines = [label('DEX | Resumen patrimonial', 'DEX | Net worth summary'),
+    `${label('Publicado', 'Published')}: ${date(snapshot.published_at)}`,
+    `${label('Vista', 'View')}: ${combined ? label('Todo USD, fuentes seleccionadas', 'All USD, selected sources') : unit}`,
+    `${label('Antes de restas', 'Before deductions')}: ${amount(combined ? total.gross : snapshot.totals[unit], unit)}`,
+    `${label('Restas personales', 'Personal deductions')}: ${amount(combined ? total.deductions : snapshot.deductions_by_currency[unit] || '0', unit)}`,
+    `${label('Patrimonio neto', 'Net worth')}: ${amount(combined ? total.net : snapshot.adjusted_totals[unit], unit)}`, ''];
+  if (combined) {
+    lines.push(`${label('Cambio de referencia (CRC por USD)', 'Reference exchange rate (CRC per USD)')}: ${total.fx?.crc_per_usd == null ? label('No disponible', 'Unavailable') : decimalString(decimal(total.fx.crc_per_usd)).replace(/0+$/, '').replace(/\.$/, '')}; ${date(total.fx?.updated_at)}`);
+    if (total.fx?.state !== 'current') lines.push(label('Cambio no vigente: el total puede estar desactualizado o no disponible.', 'Exchange rate not current: the total may be stale or unavailable.'));
+    const excluded = Object.keys(selectionNames).filter(key => excludedSources.has(key));
+    if (excluded.length) lines.push(`${label('Fuentes excluidas', 'Excluded sources')}: ${excluded.map(key => I18n.translate(selectionNames[key])).join(', ')}`);
+  }
+  lines.push('', label('Saldos originales por cuenta (antes de restas)', 'Original account balances (before deductions)'));
+  for (const account of accounts) {
+    lines.push(`- ${entity(account.source).name} / ${I18n.translate(product(account))}: ${amount(account.balance, account.currency)}; ${label('corte', 'as of')} ${date(account.as_of)}; ${I18n.translate(availability[account.availability] || 'Disponibilidad no confirmada')}`);
+    if (['ibkr', 'binance'].includes(account.source)) {
+      lines.push(`  ${label('Desglose ya incluido en el saldo; no sumar de nuevo', 'Breakdown already included in the balance; do not add again')}:`);
+      if (account.source === 'ibkr' && account.components?.cash != null) lines.push(`  CASH: ${amount(account.components.cash, account.currency)}`);
+      for (const position of account.positions || []) {
+        const symbol = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}$/.test(position.symbol || '') ? position.symbol : label('Posici\u00f3n', 'Position');
+        lines.push(`  ${symbol}: ${amount(position.market_value, position.currency || account.currency)}`);
+      }
+    }
+  }
+  if (combined) {
+    const projections = total.items.filter(item => item.kind === 'projection');
+    if (projections.length) lines.push('', label('Estimaciones ya incluidas en el total', 'Estimates already included in the total'));
+    for (const item of projections) lines.push(`- ${I18n.translate(selectionNames[item.key] || entity(item.source).name)}: ${amount(item.amount, item.currency)} (${amount(item.usd_value, 'USD')}); ${date(item.as_of)}; ${I18n.translate(availability[item.availability] || 'Disponibilidad no confirmada')}`);
+  } else lines.push('', label('Esta vista no incluye las estimaciones de asociaci\u00f3n y ESPP del total consolidado.', 'This view excludes the association and ESPP estimates from the consolidated total.'));
+  const missing = (snapshot.total_usd?.missing_sources || []).filter(source => !combined || !excludedSources.has(source));
+  if (missing.length) lines.push(`${label('Fuentes pendientes', 'Missing sources')}: ${missing.map(source => entity(source).name).join(', ')}`);
+  if (accounts.some(account => account.source === 'binance')) {
+    lines.push(`${label('Captura cripto', 'Crypto capture')}: ${date(snapshot.crypto?.captured_at)}; ${label('Cotizaciones', 'Prices')}: ${date(snapshot.crypto?.priced_at)}`);
+    if (snapshot.crypto?.state !== 'current') lines.push(label('Cripto: captura o cotizaci\u00f3n no vigente.', 'Crypto: capture or price not current.'));
+    if (snapshot.crypto?.missing_assets?.length) lines.push(label('Cripto: hay activos sin cotizaci\u00f3n; su valoraci\u00f3n est\u00e1 incompleta.', 'Crypto: some assets have no price; their valuation is incomplete.'));
+    if (!snapshot.crypto?.funding_included) lines.push(label('Funding pendiente de captura.', 'Funding capture pending.'));
+  }
+  lines.push('', label('Saldos de distintas fechas, no en tiempo real. Las posiciones forman parte de los saldos; no son importes adicionales. Las restas se descuentan una sola vez.', 'Balances have different dates and are not real-time. Positions are part of the balances, not additional amounts. Deductions are applied once.'),
+    label('Patrimonio no equivale a efectivo retirable: pensiones, asociaci\u00f3n, ESPP y productos de inversi\u00f3n tienen condiciones. Las restas no constituyen un inventario completo de deudas.', 'Net worth is not withdrawable cash: pensions, association, ESPP and investment products have conditions. Deductions are not a complete debt inventory.'));
+  return lines.join('\n');
+}
+let copyingSummary = false;
+select('#copy-summary').addEventListener('click', async () => {
+  if (!snapshot || copyingSummary) return;
+  if (hiddenAmounts) { showToast(I18n.translate('Muestra los importes para copiar el resumen')); return; }
+  const button = select('#copy-summary');
+  copyingSummary = true;
+  button.disabled = true;
+  try {
+    const text = wealthSummaryText();
+    if (!text || !navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+    await navigator.clipboard.writeText(text);
+    showToast(I18n.translate('Resumen patrimonial copiado'));
+  } catch {
+    showToast(I18n.translate('No se pudo copiar. Intenta de nuevo desde DEX.'));
+  } finally {
+    copyingSummary = false;
+    button.disabled = !snapshot;
+  }
+});
 function renderSummary() {
+  select('#copy-summary').disabled = copyingSummary;
   const combined = currency === 'TOTAL';
   const combinedTotal = selectedTotal();
   const denomination = combined ? 'USD' : currency;

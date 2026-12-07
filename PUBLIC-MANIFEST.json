@@ -2,8 +2,8 @@
   "files_sha256": {
     ".nojekyll": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "LUCIDE-LICENSE": "1e7290b35280a048667bbf0ebabac1c7fd52a75300e8b2946ac165715997f2bc",
-    "README.md": "5971fb11b93f12a13718df78c12ab57a4780f80471f94454b19f465b8c4be9b0",
-    "app.js": "65016a8f4e9e7078e0b87878f2b2a2c5611d40c7de2bd125bce28eb48bb1fdf0",
+    "README.md": "b88316ff1b93150c8bb8c4ec72e4bcdcfe0924cefc7133de7a2ffb0ef9862f66",
+    "app.js": "d071e46dbcb43d9cc851adeac44b9411c77cfa616c8c086376a6712c864f361a",
     "apple-touch-icon.png": "019b1971f80a357bb47f645499ed3dca007e6df48891203bba4dbc397c21914c",
     "brand-bac.svg": "32493e55da7ac457658c384a78286699e898a62669c54dad2b9f674a3376e744",
     "brand-binance.svg": "4c53190ba41229130617d4839b51e548b3e6c5bfd4b776b94def5094dfebf88c",
@@ -16,13 +16,13 @@
     "dex.css": "80f11950f4ef964a919953e076d2cabe1e6ead6a0a7cd887fbe0b72349227e09",
     "expenses.js": "26fbb11f0854d4d5ee72a21720df8022cd500dc6106ee8f22ea44b018e405b81",
     "fire.js": "9e04613b0cd8e8c87799d0d3ddb9135c6d0de5156afedb2d9841e3bfad364852",
-    "i18n.js": "a6de75c7e45e5332aef8b2d52981c057a3349f7b197ebb9dde7eae386a25853d",
+    "i18n.js": "653595bd656abc48c7af6fb0df1707916257e47421f0ffe9f7516c85baaecf07",
     "icon-512.png": "4197e6d1476a50bd6edd051f72e5f19b00a222628d78b63faef543ca2f0b93d9",
     "icon-maskable-192.png": "40658e6bf44f62eeccebc22166e79933bdd1f974e965124a3959efdb09c535f7",
     "icon-maskable-512.png": "b57c8139e290bf2eb359ec7603a88a25221bb6b42b836f295fe6dba63d4372c1",
     "icon.png": "ed556b6aa6225550bbbb3b75323963e84db6ac2ca47171f0d03d2ae89fd0371b",
-    "icons.js": "4108e13ab13632709a31784aac42dd96c783b456f5439fcc47e1095a1b966022",
-    "index.html": "1a84aa49081b63a2fe0cb51a2541f2dfc8630fc08842f964edcb66441686c113",
+    "icons.js": "e7b933ed20c212bd237903279bfc2126a8976479b23944a2c37ed1779e22f972",
+    "index.html": "faa9847a8be9acb8bf764fd790e267dfd964889d5eee4aeb0a6cb9f1b3bf4fc2",
     "manifest.webmanifest": "0c5eb00981062e234584ac994ff48d9e315b2a272cafa0aac39361dd13609212",
     "native.js": "32f5356b4df09a87e7382b7c4ceab9604f0456f4df63a90bd412fa337c14d459",
     "plan.js": "b8fb5e13b2aa5bd87e63db72a10dd280dcaafcfee59f62a68988434e920c69a0",
@@ -78,7 +78,7 @@
     "splash/launch-640x1136.png": "f7227801c0137bb34ce57c54c1f910bab05320cdb14798a05f691e7ad56a37e0",
     "splash/launch-750x1334.png": "79b396f28790e7e0b86f5ef0f4cfea41e38433fe8c9cf96d723a8e424acbee16",
     "splash/launch-828x1792.png": "2a16d11dff970a9e5466f0acf785ad1db27c49a369f58dce1c16ecfb6c6ad7de",
-    "sw.js": "98b97804f28b4c72b36efbcc6c918690be991eaddcb9e0612e763740c97923af"
+    "sw.js": "64336f2cb52bd8b96deda4c07ef8a3c48606b62578fdcfd07edf8df54f1e26e7"
   },
   "contains_private_data": false,
   "scope": "interface_only"
