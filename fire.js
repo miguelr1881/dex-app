@@ -78,6 +78,7 @@ const DexFire = (() => {
     downPayment: .2, loanRate: .07, loanYears: 20, loanFees: .02, loanInsurance: .003, salaryPaysLoan: true, includeFcl: false};
   let settings = null;
   let owner = '';
+  let restoredRevision = '';
   let loading = '';
   let storageError = false;
   let saving = false;
@@ -128,6 +129,7 @@ const DexFire = (() => {
   }
   async function hydrate(identity) {
     loading = identity;
+    const revision = snapshot.planning?.device_settings_revision || '';
     try {
       const record = await privateRecord('read', null, identity);
       let restored = null;
@@ -135,10 +137,15 @@ const DexFire = (() => {
         const plaintext = await crypto.subtle.decrypt({name: 'AES-GCM', iv: record.nonce, additionalData: new TextEncoder().encode(identity)}, record.key, record.ciphertext);
         restored = checked(JSON.parse(new TextDecoder().decode(plaintext)));
       }
+      if (revision && (!record || record.remoteRevision !== revision)) {
+        const remote = snapshot.planning.device_settings.fire;
+        restored = remote == null ? null : checked(remote);
+      }
       if (loading !== identity) return;
       settings = restored;
+      restoredRevision = revision;
       storageError = false;
-    } catch { if (loading === identity) { settings = null; storageError = true; } }
+    } catch { if (loading === identity) { settings = null; restoredRevision = revision; storageError = true; } }
     if (loading !== identity) return;
     owner = identity; loading = ''; renderKey = '';
     if (document.querySelector('#plan')?.dataset.panel === 'fire') render();
@@ -149,10 +156,17 @@ const DexFire = (() => {
     const key = await crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
     const nonce = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = await crypto.subtle.encrypt({name: 'AES-GCM', iv: nonce, additionalData: new TextEncoder().encode(identity)}, key, new TextEncoder().encode(JSON.stringify(next)));
-    await privateRecord('write', {key, nonce, ciphertext}, identity);
+    const remoteRevision = snapshot.planning?.device_settings_revision || '';
+    await privateRecord('write', {key, nonce, ciphertext, remoteRevision}, identity);
     if (profile() !== identity) throw new Error('El perfil ha cambiado');
-    loading = ''; owner = identity; settings = next; storageError = false; renderKey = ''; chartIndex = null;
+    loading = ''; owner = identity; restoredRevision = remoteRevision; settings = next; storageError = false; renderKey = ''; chartIndex = null;
     render(true);
+  }
+  async function exportSettings() {
+    const identity = profile();
+    if (owner !== identity || restoredRevision !== (snapshot.planning?.device_settings_revision || '')) await hydrate(identity);
+    if (storageError || owner !== identity) throw new Error('No se pudo leer la configuracion FIRE. No se ha enviado el respaldo.');
+    return settings ? checked(settings) : null;
   }
   function inputs() {
     const total = selectedTotal();
@@ -186,7 +200,7 @@ const DexFire = (() => {
     const container = document.querySelector('#plan-content');
     if (!container || !snapshot || document.querySelector('#plan').dataset.panel !== 'fire') return;
     const identity = profile();
-    if (owner !== identity) {
+    if (owner !== identity || restoredRevision !== (snapshot.planning?.device_settings_revision || '')) {
       if (loading !== identity) hydrate(identity);
       container.innerHTML = '<p class="subtle" role="status">Cargando configuraci\u00f3n privada...</p>'; return;
     }
@@ -226,7 +240,7 @@ const DexFire = (() => {
       ${result.firstShortfall != null && !hiddenAmounts ? `<p class="fire-warning">${icon('triangle-alert')}El capital no alcanza desde los ${Math.floor(result.firstShortfall)} a\u00f1os en este escenario.</p>` : ''}
       ${view === 'house' ? `<section class="fire-section"><div class="section-heading"><h3>${icon('house')} Casa a los ${settings.houseAge}</h3><strong data-no-translate>${amount(settings.houseCost, 'USD')}</strong></div><p class="subtle">Presupuesto nominal total \u00b7 inicio a los ${settings.houseAge} \u00b7 ${settings.constructionMonths} meses de obra</p>${line(finance === 'cash' ? 'Desembolso mensual de obra' : 'Prima + gastos de cr\u00e9dito', amount(finance === 'cash' ? settings.houseCost / settings.constructionMonths : settings.houseCost * settings.downPayment + result.principal * settings.loanFees, 'USD'))}${finance === 'credit' ? line('Cuota + seguro inicial estimado', amount(result.installment + result.insurance, 'USD')) + line('Intereses + gastos + seguro nominales', amount(result.totalLoanCost, 'USD')) : ''}<div class="fire-comparison">${metric(finance === 'cash' ? 'Coast con cr\u00e9dito' : 'Coast de contado', amount(comparison.coastTarget))}${metric(finance === 'cash' ? 'Retiro con cr\u00e9dito' : 'Retiro de contado', privateAge(comparison.fireAge))}</div><p class="subtle">La casa no se cuenta como cartera invertida. El cr\u00e9dito es ilustrativo, no una oferta. La comparaci\u00f3n usa el mismo gasto mensual.</p></section>` : ''}
       <details class="fire-section"><summary>Patrimonio y disponibilidad</summary>${line('NW seleccionado', amount(source.net))}${line('Capital para FIRE', amount(source.capital))}${line('ROP separado', amount(source.restricted))}${line('Otros saldos condicionados / estimados', amount(source.conditional))}${line('ROP te\u00f3rico a los ' + settings.pensionAge, amount(result.pensionCapital))}<p class="subtle">ROP no incluido en el capital para FIRE ni liberado autom\u00e1ticamente a los ${settings.pensionAge}. Su pago depende del derecho a pensi\u00f3n y la modalidad. No se ha supuesto una pensi\u00f3n mensual CCSS. FCL excluido salvo disponibilidad confirmada en supuestos.</p></details>
-      <details class="fire-section"><summary>Supuestos y alcance</summary><p class="subtle">${(settings.annualReturn * 100).toFixed(1)}% nominal \u00b7 ${(settings.inflation * 100).toFixed(1)}% inflaci\u00f3n \u00b7 ${(settings.withdrawal * 100).toFixed(1)}% retiro inicial. Proyecci\u00f3n determinista, no garant\u00eda: no simula volatilidad ni cambios legales. Los retiros de vida empiezan al retirarte y mantienen poder de compra. La regla del retiro no certifica sostenibilidad.</p><p class="subtle">Los aportes reales entran con nuevos res\u00famenes; no se inventan aportes futuros. FX fijo de referencia: ${money(String(source.rate), 'CRC')} / USD${source.stale ? ' (desactualizado)' : ''}. No predice el tipo de cambio futuro ni impuestos sobre ventas de inversiones.</p><p class="subtle">Cr\u00e9dito: prima y gastos al inicio; pr\u00e9stamo desembolsado completo y cuotas desde el primer mes. Seguro estimado sobre principal inicial. Costos, tasa y plazo editables.</p><p class="subtle">Configuraci\u00f3n cifrada en este navegador; no sincronizada ni incluida en el respaldo financiero. Edad calculada desde la fecha de nacimiento.</p></details>
+      <details class="fire-section"><summary>Supuestos y alcance</summary><p class="subtle">${(settings.annualReturn * 100).toFixed(1)}% nominal \u00b7 ${(settings.inflation * 100).toFixed(1)}% inflaci\u00f3n \u00b7 ${(settings.withdrawal * 100).toFixed(1)}% retiro inicial. Proyecci\u00f3n determinista, no garant\u00eda: no simula volatilidad ni cambios legales. Los retiros de vida empiezan al retirarte y mantienen poder de compra. La regla del retiro no certifica sostenibilidad.</p><p class="subtle">Los aportes reales entran con nuevos res\u00famenes; no se inventan aportes futuros. FX fijo de referencia: ${money(String(source.rate), 'CRC')} / USD${source.stale ? ' (desactualizado)' : ''}. No predice el tipo de cambio futuro ni impuestos sobre ventas de inversiones.</p><p class="subtle">Cr\u00e9dito: prima y gastos al inicio; pr\u00e9stamo desembolsado completo y cuotas desde el primer mes. Seguro estimado sobre principal inicial. Costos, tasa y plazo editables.</p><p class="subtle">${text('Configuracion cifrada. El respaldo de preferencias y FIRE en Ajustes conserva los supuestos una vez aplicado por DEX.', 'Encrypted settings. The preferences and FIRE backup in Settings preserves assumptions once processed by DEX.')}</p></details>
       <p class="fire-footnote">${snapshot.published_at ? 'Resumen: ' + escapeHTML(dateLabel(snapshot.published_at.slice(0, 10), true)) : 'Fuentes del resumen actual'} \u00b7 ${source.total.excludedCount ? source.total.excludedCount + ' fuentes excluidas' : 'Selecci\u00f3n de patrimonio actual'}</p>
     </div>`;
     if (previousToolbar) container.querySelector('.fire-toolbar').replaceWith(previousToolbar);
@@ -357,5 +371,5 @@ const DexFire = (() => {
     document.addEventListener('blur', event => { if (event.target.id === 'fire-retirement') requestAnimationFrame(() => render()); }, true);
     globalThis.addEventListener('resize', () => { if (document.querySelector('#fire-chart')) requestAnimationFrame(paint); });
   }
-  return {calculate, payment, ageOn, configure, render, form, get saving() { return saving; }};
+  return {calculate, payment, ageOn, configure, exportSettings, render, form, get saving() { return saving; }};
 })();

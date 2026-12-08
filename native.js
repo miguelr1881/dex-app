@@ -276,15 +276,59 @@ const DexNative = (() => {
   // Navigation bar: compact title after the large title scrolls away.
   const topbar = document.querySelector('.topbar');
   const navTitle = document.getElementById('nav-title');
+  const navigation = document.querySelector('.navigation');
+  const navMobile = matchMedia('(max-width:759px)');
+  const navReduced = matchMedia('(prefers-reduced-motion:reduce)');
+  const navPosition = () => Math.max(0, Math.min(scrollY, document.documentElement.scrollHeight - innerHeight));
+  let navWidth = innerWidth;
+  let navHeight = innerHeight;
+  let navPrevious = navPosition();
+  let navTravel = 0;
+  const navPointers = new Set();
+  function resetNavigation() {
+    navigation.classList.remove('nav-compact');
+    navPrevious = navPosition(); navTravel = 0;
+  }
+  function adaptNavigation() {
+    const current = navPosition();
+    const delta = current - navPrevious;
+    navPrevious = current;
+    if (navPointers.size) { navTravel = 0; return; }
+    if (!navMobile.matches || reduced() || document.querySelector('dialog[open]') || document.activeElement?.matches('input,textarea,select,[contenteditable="true"]') || navigation.querySelector(':focus-visible')) { resetNavigation(); return; }
+    if (current <= 24) { resetNavigation(); return; }
+    if (!delta) return;
+    navTravel = Math.sign(delta) === Math.sign(navTravel) ? navTravel + delta : delta;
+    if (navTravel > 28 && current > 96) { navigation.classList.add('nav-compact'); navTravel = 0; }
+    else if (navTravel < -14) { navigation.classList.remove('nav-compact'); navTravel = 0; }
+  }
+  function resizeNavigation() {
+    if (innerWidth !== navWidth) { navWidth = innerWidth; resetNavigation(); }
+    else { navPrevious = navPosition(); navTravel = 0; }
+    navHeight = innerHeight;
+  }
+  addEventListener('resize', resizeNavigation, {passive: true});
+  window.visualViewport?.addEventListener('resize', resizeNavigation, {passive: true});
+  navMobile.addEventListener('change', resetNavigation);
+  navReduced.addEventListener('change', resetNavigation);
+  document.getElementById('motion-setting').addEventListener('change', resetNavigation);
+  navigation.addEventListener('pointerdown', event => navPointers.add(event.pointerId), {passive: true});
+  for (const name of ['pointerup', 'pointercancel']) addEventListener(name, event => { navPointers.delete(event.pointerId); navPrevious = navPosition(); navTravel = 0; }, {passive: true});
+  addEventListener('blur', () => { navPointers.clear(); navPrevious = navPosition(); navTravel = 0; });
+  document.addEventListener('focusin', event => { if (!navPointers.size && (event.target.matches('input,textarea,select,[contenteditable="true"]') || navigation.contains(event.target) && event.target.matches(':focus-visible'))) resetNavigation(); });
+  const navDialogs = new MutationObserver(() => { if (document.querySelector('dialog[open]')) resetNavigation(); });
+  document.querySelectorAll('dialog').forEach(sheet => navDialogs.observe(sheet, {attributes: true, attributeFilter: ['open']}));
   let scrollFrame = 0;
   function updateBar() {
     scrollFrame = 0;
     const view = document.querySelector('.view:not([hidden])');
     topbar.classList.toggle('scrolled', scrollY > (view?.id === 'resumen' ? 92 : 40));
+    if (innerWidth !== navWidth || innerHeight !== navHeight) resizeNavigation();
+    else adaptNavigation();
   }
   addEventListener('scroll', () => { if (!scrollFrame) scrollFrame = requestAnimationFrame(updateBar); }, {passive: true});
   function viewChanged(view) {
     navTitle.textContent = view.dataset.title || '';
+    resetNavigation();
     updateBar();
   }
   document.querySelector('.navigation').addEventListener('click', event => {

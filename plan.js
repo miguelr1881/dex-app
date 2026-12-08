@@ -211,6 +211,9 @@ const DexPlan = (() => {
     if (panel === 'fire') { DexFire.render(); return; }
     container.innerHTML = panel === 'goals' ? renderGoals() : panel === 'calendar' ? renderCalendar() : panel === 'history' ? renderHistory() : ['reports', 'annual'].includes(panel) ? renderReports() : `<div class="section-heading"><h2>Alertas</h2>${action('Configurar alertas', 'settings', 'data-plan-new="alerts"')}</div>${caption('Avisos dentro de DEX. No se env\u00edan notificaciones con la app cerrada.')}${notices.map(item => `<div class="agenda-row"><div><h3 data-no-translate>${escapeHTML(item.name)}</h3><p class="subtle">${escapeHTML(item.text)}</p></div></div>`).join('') || caption(plan().alerts.enabled ? 'Sin avisos pendientes.' : 'Alertas desactivadas.')}`;
     icons();
+    for (const heading of container.querySelectorAll('h2')) {
+      if (heading.textContent === select('#plan-heading').textContent) heading.classList.add('sr-only');
+    }
   }
 
   function form(identifier) {

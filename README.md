@@ -1,6 +1,6 @@
 # DEX Web
 
-Build: 0.9.0-benefits1. GitHub Pages interface with optional encrypted summary reading.
+Build: 0.9.0-employment2. GitHub Pages interface with optional encrypted summary reading.
 The private daily workflow publishes only data/dex-snapshot.json (AES-256-GCM).
 Never upload a decryption key, credentials, private source or plaintext financial data.
 
@@ -22,19 +22,23 @@ It excludes card spending, transactions, account identifiers and custom account 
 Amounts must be visible first. Copying is local and never sends data to an AI service;
 pasting elsewhere shares those financial amounts with the destination you choose.
 
-Settings > ESPP and association edits contribution percentages with an effective
-date, and optionally replaces CRC balance estimates at that day's end. Zero percent
-stops new contributions without erasing existing balances. Existing ESPP purchase
-dates (February 19 and August 19) and paydays (15th and month end) remain unchanged.
+Settings > Employment and benefits configures salary, monthly or twice-monthly
+paydays, contribution percentages, optional employer name and ESPP purchase calendar.
+Effective dates and historical rules are preserved. Future changes can be moved or
+cancelled as a whole, including explicit CRC balance corrections. Disabling a benefit
+stops new contributions without erasing balances. Partial months are not prorated.
 Private workflow processing and Google edit consent are required to apply changes.
 
 FIRE uses current selected net worth without assumed future contributions. House
 cash/mortgage scenarios are illustrative, not financial advice. Restricted ROP
 is shown separately, never automatically released at a given age.
 FIRE assumptions are encrypted locally in dex-fire-v1, separately from pairing.
-They are not synced or included in the financial backup. The non-exportable key
-shares browser storage: this protects neither against an unlocked device nor
-malicious same-origin code. Clearing browser storage also removes these settings.
+Settings > Another device can explicitly back up preferences and FIRE through the
+existing private planning queue. Wait for processing before switching devices and
+repeat after local changes. Link the new device with the existing snapshot key to
+restore the applied settings. No new service or authentication system is needed.
+The local key shares browser storage: this protects neither against an unlocked
+device nor malicious same-origin code. Unbacked changes are lost when storage clears.
 
 Configure Pages from main/root. The private repository requires DEX_SNAPSHOT_KEY,
 DEX_PUBLIC_DEPLOY_KEY (SSH deploy key, write access only to this repository), and
