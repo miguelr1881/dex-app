@@ -188,6 +188,7 @@ const I18n = (() => {
     ['No se pudo vincular. Revisa la clave, la publicaci\u00f3n y el almacenamiento del navegador.', 'Could not link this device. Check the key, publication and browser storage.'],
     ['No se pudo borrar el dispositivo. Vuelve a intentarlo.', 'Could not forget this device. Try again.'],
     ['Edici\u00f3n de salario y restas', 'Salary and deduction editing'],
+    ['Continuar con Google', 'Continue with Google'],
     ['Autorizar edici\u00f3n con Google', 'Authorize editing with Google'],
     ['Google solicitar\u00e1 permiso para editar tus hojas de c\u00e1lculo. DEX solo enviar\u00e1 solicitudes al archivo configurado. No cambia permisos de Gmail, bancos ni inversiones.', 'Google will request permission to edit your spreadsheets. DEX only sends requests to the configured file. Gmail, bank and investment permissions do not change.'],
     ['Edici\u00f3n autorizada en esta sesi\u00f3n', 'Editing authorized for this session'],

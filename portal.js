@@ -8,6 +8,7 @@ const Portal = (() => {
   let editToken = null;
   let editExpires = 0;
   let sessionConfig = null;
+  let linkedConfig = null;
   let submitting = false;
   let editConnecting = false;
   let receipts = [];
@@ -29,6 +30,7 @@ const Portal = (() => {
     document.dispatchEvent(new Event('portal-connected'));
   }
   function settings() {
+    if (linkedConfig && Snapshot.connected) return linkedConfig;
     const clientId = field('google-client').value.trim();
     const spreadsheet = field('google-sheet').value.trim();
     if (!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(clientId) || !/^[a-zA-Z0-9_-]{20,160}$/.test(spreadsheet)) throw new Error('Invalid connection settings');
@@ -128,13 +130,19 @@ const Portal = (() => {
     const data = Snapshot.connected ? await Snapshot.summary() : await SheetsReader.decode((await request('DEX_app!A:E')).values);
     if (current !== generation) throw new Error('Session ended');
     const destination = Snapshot.connected && data.remote_editing?.spreadsheet;
+    const webClient = Snapshot.connected && data.remote_editing?.web_client_id;
+    linkedConfig = null;
     if (typeof destination === 'string' && /^[a-zA-Z0-9_-]{20,160}$/.test(destination)) {
-      if (sessionConfig && sessionConfig.spreadsheet !== destination) clear();
-      if (field('google-sheet').value !== destination) {
+      if (data.remote_editing.enabled && typeof webClient === 'string' && /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(webClient)) {
+        linkedConfig = {clientId: webClient, spreadsheet: destination};
+      }
+      if (sessionConfig && (sessionConfig.spreadsheet !== destination || (linkedConfig && sessionConfig.clientId !== webClient))) clear();
+      if (!linkedConfig && field('google-sheet').value !== destination) {
         field('google-sheet').value = destination;
         try { localStorage.setItem('dex.portal-settings', JSON.stringify(settings())); } catch {}
       }
     }
+    field('google-configuration').hidden = !!linkedConfig;
     receipts = data.remote_editing?.receipts || [];
     if (data.remote_editing?.enabled && token && Date.now() < expires) {
       try {
@@ -174,7 +182,9 @@ const Portal = (() => {
           sessionConfig = config;
           clearTimeout(expiryTimer);
           expiryTimer = setTimeout(clear, expires - Date.now());
-          try { localStorage.setItem('dex.portal-settings', JSON.stringify(config)); } catch {}
+          if (!linkedConfig) {
+            try { localStorage.setItem('dex.portal-settings', JSON.stringify(config)); } catch {}
+          }
           field('google-disconnect').hidden = false;
           finish();
           document.dispatchEvent(new Event('portal-connected'));
@@ -238,6 +248,8 @@ const Portal = (() => {
       }
       try { localStorage.removeItem('dex.portal-settings'); } catch {}
       try { localStorage.removeItem('dex.portal-auto-edit'); localStorage.removeItem('dex.portal-auto-connect-disabled'); } catch {}
+      linkedConfig = null;
+      field('google-configuration').hidden = false;
       field('google-form').reset();
       clear();
     });
