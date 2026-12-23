@@ -46,6 +46,16 @@ let marketAttempt = 0;
 let automationStatus = null;
 let deviceSettingsSaving = false;
 let appliedDeviceRevision = preference('settings-revision', '');
+let deviceDirty = preference('settings-dirty', '') === 'true';
+let deviceRequest = preference('settings-request', '');
+let deviceTimer;
+let deviceConflict = false;
+let deviceGeneration = 0;
+let deviceFailed = preference('settings-failed', '') === 'true';
+function backupFailed(value) {
+  deviceFailed = value;
+  savePreference('settings-failed', value);
+}
 let chartSelection = null;
 let chartModel = null;
 
@@ -331,6 +341,7 @@ function renderComposition() {
   all('[data-include]').forEach(input => input.addEventListener('change', () => {
     if (input.checked) excludedSources.delete(input.dataset.include); else excludedSources.add(input.dataset.include);
     savePreference('excluded-sources', JSON.stringify([...excludedSources]));
+    markDeviceChange();
     renderSummary(); renderPayroll(); renderHistory(); icons();
   }));
 }
@@ -683,9 +694,34 @@ function render() {
     renderRemoteEdits();
   }
 }
+async function checkDeviceProfile(data) {
+  const destination = data.remote_editing?.spreadsheet;
+  if (!Portal.enabled || !destination) return;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(destination));
+  const profile = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  const previous = preference('settings-profile', '');
+  if (previous && previous !== profile) resetDeviceBackup();
+  if (previous !== profile) savePreference('settings-profile', profile);
+}
 function restoreDevicePreferences() {
   const revision = snapshot.planning?.device_settings_revision;
   const settings = snapshot.planning?.device_settings;
+  const receipt = snapshot.remote_editing?.receipts?.find(item => item.id === deviceRequest);
+  if (receipt) {
+    if (receipt.state === 'applied' && !deviceDirty) savePreference('fire-dirty', false);
+    if (receipt.state === 'applied' && deviceRequest === revision) {
+      appliedDeviceRevision = revision;
+      savePreference('settings-revision', revision);
+    } else if (receipt.state !== 'applied') backupFailed(true);
+    deviceRequest = '';
+    savePreference('settings-request', '');
+    if (receipt.state !== 'applied') {
+      deviceDirty = true;
+      savePreference('settings-dirty', true);
+    }
+  }
+  deviceConflict = !!(deviceDirty && revision && revision !== appliedDeviceRevision);
+  if (deviceConflict || deviceRequest) return;
   if (!revision || !settings || revision === appliedDeviceRevision) return;
   appliedDeviceRevision = revision;
   savePreference('settings-revision', revision);
@@ -703,20 +739,51 @@ function restoreDevicePreferences() {
   select('#theme-setting').dispatchEvent(new Event('change'));
   I18n.setLanguage(settings.language);
 }
-function renderDeviceSettings() {
-  select('#device-settings-group').hidden = !snapshot.planning?.device_settings_editable;
-  const queued = snapshot.remote_editing?.requests?.some(item => item.kind === 'planning' && item.state === 'pending');
-  select('#device-settings-save').disabled = deviceSettingsSaving || queued || (Portal.enabled && !snapshot.remote_editing?.enabled);
-  select('#device-settings-status').textContent = I18n.translate(queued ? 'Cambio de plan pendiente de aplicar' : snapshot.planning?.device_settings_revision ? 'Hay una copia de configuracion en DEX' : 'Sin respaldo de preferencias');
+function scheduleDeviceBackup() {
+  clearTimeout(deviceTimer);
+  if (!Portal.persistent || Portal.cached || failedRefresh || deviceFailed) return;
+  if (!Portal.enabled || !select('#device-auto').checked || !deviceDirty || deviceConflict || deviceRequest ||
+      !Portal.canEdit || !navigator.onLine || !snapshot?.remote_editing?.queue_available || deviceSettingsSaving) return;
+  deviceTimer = setTimeout(() => {
+    if (!pending && !Portal.cached && !failedRefresh && !deviceConflict && !deviceRequest && deviceDirty && Portal.canEdit && navigator.onLine &&
+        select('#device-auto').checked && !select('#device-settings-save').disabled) saveDeviceSettings(true);
+  }, 2500);
 }
-async function saveDeviceSettings() {
-  if (deviceSettingsSaving || !snapshot?.planning?.device_settings_editable) return;
+function markDeviceChange() {
+  if (!snapshot?.planning?.device_settings_editable || !Portal.enabled) return;
+  deviceGeneration++;
+  deviceDirty = true;
+  savePreference('settings-dirty', true);
+  renderDeviceSettings();
+  scheduleDeviceBackup();
+}
+function renderDeviceSettings() {
+  if (!snapshot) return;
+  select('#device-auto-row').hidden = !Portal.persistent;
+  select('#device-use-remote').hidden = !deviceConflict || !!deviceRequest;
+  select('#device-settings-group').hidden = !snapshot.planning?.device_settings_editable;
+  const queued = !!deviceRequest || snapshot.remote_editing?.requests?.some(item => item.kind === 'planning' && item.state === 'pending');
+  select('#device-settings-save').disabled = deviceSettingsSaving || queued || (Portal.enabled && !snapshot.remote_editing?.enabled);
+  const label = queued ? 'Cambio de plan pendiente de aplicar' : deviceConflict ? 'Otra copia disponible. Revisa tus cambios.' :
+    deviceDirty ? 'Cambios sin respaldar' : snapshot.planning?.device_settings_revision ? 'Hay una copia de configuracion en DEX' : 'Sin respaldo de preferencias';
+  const applied = snapshot.planning?.device_settings_applied_on;
+  const status = deviceConflict || queued ? label : deviceFailed ? 'Reintenta el respaldo manualmente' :
+    deviceDirty && !Portal.canEdit ? 'Cambios sin respaldar. Autoriza la edicion.' : label;
+  select('#device-settings-status').textContent = I18n.translate(status) + (applied ? ` · ${applied}` : '');
+}
+async function saveDeviceSettings(automatic = false) {
+  if (deviceSettingsSaving || deviceRequest || !snapshot?.planning?.device_settings_editable) return;
+  clearTimeout(deviceTimer);
+  if (automatic && (!Portal.persistent || !Portal.canEdit || deviceConflict || !navigator.onLine)) return;
   if (Portal.enabled && !Portal.canEdit) {
     select('#portal-edit-consent').hidden = false;
     select('#portal-edit-consent').open = true;
     select('#portal-edit-consent').scrollIntoView({block: 'nearest'});
     showToast('Autoriza la edicion con Google.'); return;
   }
+  if (deviceConflict && !confirm(I18n.translate('¿Reemplazar la copia de DEX con los ajustes de este dispositivo?'))) return;
+  const generation = deviceGeneration;
+  const destination = snapshot.remote_editing?.spreadsheet;
   deviceSettingsSaving = true;
   renderDeviceSettings();
   try {
@@ -725,17 +792,62 @@ async function saveDeviceSettings() {
       privacy: hiddenAmounts, motion: select('#motion-setting').checked,
       excludedSources: [...excludedSources], fire: await DexFire.exportSettings()};
     const change = {operation: 'device_settings', revision, settings};
-    if (Portal.enabled) await queueRemoteChange('planning', change);
+    if (Portal.enabled) {
+      if (generation !== deviceGeneration || revision !== snapshot?.planning?.revision) return;
+      if (automatic && (!select('#device-auto').checked || deviceConflict || !navigator.onLine || Portal.cached || !Portal.persistent)) return;
+      const result = await Portal.submit('planning', change);
+      if (!snapshot || !Portal.connected || destination !== snapshot.remote_editing?.spreadsheet) return;
+      backupFailed(false);
+      deviceRequest = result.id;
+      savePreference('settings-request', deviceRequest);
+      deviceDirty = generation !== deviceGeneration;
+      savePreference('settings-dirty', deviceDirty);
+      if (!automatic) showToast('Solicitud enviada. Pendiente de aplicar.');
+      if (!currentDetail) await load();
+    }
     else {
       const response = await fetch('/api/planning', {method: 'POST', headers: {'X-DEX-Client': 'pwa', 'Content-Type': 'application/json'}, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(12000), body: JSON.stringify(change)});
       if (!response.ok) throw new Error('No se pudo guardar la configuracion. Actualiza antes de reintentar.');
       const data = await response.json(); validateSnapshot(data); snapshot = data;
       render(); showToast('Configuracion respaldada');
     }
-  } catch (error) { showToast(I18n.translate(error.message)); }
-  finally { deviceSettingsSaving = false; renderDeviceSettings(); }
+  } catch (error) {
+    if (Portal.enabled && Portal.connected) backupFailed(true);
+    showToast(I18n.translate(error.message));
+  } finally {
+    deviceSettingsSaving = false;
+    renderDeviceSettings();
+    if (generation !== deviceGeneration) scheduleDeviceBackup();
+  }
 }
-select('#device-settings-save').addEventListener('click', saveDeviceSettings);
+select('#device-settings-save').addEventListener('click', () => saveDeviceSettings());
+select('#device-auto').checked = preference('settings-auto', '') === 'true';
+select('#device-auto').addEventListener('change', event => {
+  savePreference('settings-auto', event.target.checked);
+  scheduleDeviceBackup();
+});
+select('#device-use-remote').addEventListener('click', () => {
+  if (!deviceConflict || deviceRequest || deviceSettingsSaving || !confirm(I18n.translate('¿Descartar los cambios locales y usar la copia de DEX?'))) return;
+  backupFailed(false);
+  savePreference('fire-dirty', false);
+  DexFire.useRemote();
+  deviceDirty = false;
+  savePreference('settings-dirty', false);
+  render();
+});
+for (const id of ['theme-setting', 'motion-setting', 'language-setting', 'default-currency']) {
+  select(`#${id}`).addEventListener('change', event => { if (event.isTrusted) markDeviceChange(); });
+}
+document.addEventListener('dex-fire-configured', markDeviceChange);
+function resetDeviceBackup() {
+  clearTimeout(deviceTimer);
+  deviceGeneration++;
+  deviceDirty = deviceFailed = deviceConflict = select('#device-auto').checked = false;
+  deviceRequest = appliedDeviceRevision = '';
+  for (const key of ['settings-profile', 'settings-auto', 'settings-request', 'settings-dirty', 'settings-revision', 'settings-failed', 'fire-dirty']) savePreference(key, '');
+}
+document.addEventListener('dex-device-forgotten', resetDeviceBackup);
+globalThis.addEventListener('online', () => { if (deviceDirty && Portal.canEdit && !currentDetail) load(); });
 function renderRemoteEdits() {
   if (!Portal.enabled || !snapshot) return;
   const status = snapshot.remote_editing;
@@ -1338,6 +1450,8 @@ function renderPayroll() {
   select('#salary-value').innerHTML = money(payroll.monthly_salary, 'CRC');
   select('#benefits-setting .setting-label').firstChild.textContent = I18n.translate(payroll.payroll_calendar_editable ? 'Empleo y beneficios' : 'ESPP y asociaci\u00f3n');
   select('#benefits-value').textContent = `ESPP ${payrollRate('espp')} \u00b7 ${I18n.translate('Personal')} ${payrollRate('personal')} \u00b7 ${I18n.translate('Patronal')} ${payrollRate('employer')}`;
+  if (payroll.employment_active === false) select('#benefits-value').textContent = I18n.translate('Sin empleo activo');
+  else if (payroll.scheduled_changes?.some(item => item.operation === 'end_employment')) select('#benefits-value').textContent = I18n.translate('Salida programada');
   const value = (id, crc) => {
     if (currency !== 'TOTAL') return money(crc, 'CRC');
     const items = selectedTotal().items.filter(row => id === 'payroll-association' ? row.source === 'asociacion' : row.id === id);
@@ -1352,11 +1466,91 @@ function payrollRate(key) {
   const trimmed = String(value).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
   return (I18n.locale.startsWith('en') ? trimmed : trimmed.replace('.', ',')) + '%';
 }
+function employmentDate(value, offset) {
+  const day = new Date(`${value}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + offset);
+  return day.toISOString().slice(0, 10);
+}
+function renderEmploymentExit(payroll, exit) {
+  const translate = I18n.translate;
+  const form = select('#benefits-form');
+  const requested = select('#benefit-date').min;
+  if (exit) form.hidden = true;
+  form.insertAdjacentHTML(exit ? 'beforebegin' : 'afterend', `<details class="employment-group" ${exit ? 'open' : ''}>
+    <summary>${translate(exit ? 'Salida programada' : 'Finalizar empleo')}</summary>
+    <form id="employment-exit" class="adjustment-form">
+      <label>${translate('\u00daltimo d\u00eda trabajado')}<input id="employment-last-day" type="date" required min="${requested}" ${exit ? `disabled value="${employmentDate(exit.effective_on, -1)}"` : ''}></label>
+      <p class="subtle" id="employment-stop-date" aria-live="polite"></p>
+      <p class="subtle">${translate('Se conservan los saldos de ESPP y asociaci\u00f3n. No se registra una liquidaci\u00f3n.')}</p>
+      <p role="alert" class="form-error" hidden></p>
+      <button class="text-action" type="submit">${translate(exit ? 'Cancelar salida' : 'Confirmar fin de empleo')}</button>
+    </form></details>`);
+  const lastDay = select('#employment-last-day');
+  const update = () => {
+    select('#employment-stop-date').textContent = lastDay.value ? `${translate('Sin pagos previstos, aportes ni compras ESPP desde')} ${dateLabel(employmentDate(lastDay.value, 1), true)}` : '';
+  };
+  lastDay.addEventListener('input', update);
+  update();
+  select('#employment-exit').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (savingSalary) return;
+    const button = event.currentTarget.querySelector('button');
+    const error = event.currentTarget.querySelector('[role=alert]');
+    savingSalary = button.disabled = true;
+    try {
+      await saveBenefitsChange({operation: exit ? 'cancel' : 'end_employment', revision: payroll.revision,
+        requested_on: requested, effective_on: exit ? exit.effective_on : employmentDate(lastDay.value, 1)});
+    } catch (reason) { error.hidden = false; error.textContent = reason.message; }
+    finally { savingSalary = button.disabled = false; }
+  });
+}
+function renderPreviousBenefits(payroll) {
+  const previous = payroll.previous_benefits;
+  const translate = I18n.translate;
+  const fields = [['espp', 'ESPP'], ['personal', 'Ahorro personal'], ['employer', 'Aporte patronal']];
+  const requested = select('#benefit-date').min;
+  select('#benefits-form').insertAdjacentHTML('afterend', `<details class="employment-group" id="previous-benefits">
+    <summary>${translate('Saldos del empleo anterior')}</summary>
+    <form class="adjustment-form">
+      <p class="subtle">${translate('Indica lo que queda por recibir, no el dinero depositado.')}</p>
+      ${fields.map(([key, label]) => `<label>${translate(label)} (CRC)<input id="previous-${key}" inputmode="decimal" autocomplete="off" required pattern="[0-9]+([.,][0-9]{1,2})?" value="${escapeHTML(previous[key])}"></label>`).join('')}
+      <p role="alert" class="form-error" hidden></p>
+      <button type="submit" class="text-action">${translate('Guardar saldos pendientes')}</button>
+    </form></details>`);
+  select('#previous-benefits form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (savingSalary) return;
+    const button = event.currentTarget.querySelector('button');
+    const error = event.currentTarget.querySelector('[role=alert]');
+    savingSalary = button.disabled = true;
+    try {
+      const amounts = Object.fromEntries(fields.map(([key]) => [key, select(`#previous-${key}`).value.trim().replace(',', '.')]));
+      await saveBenefitsChange({operation: 'settle_previous', revision: payroll.revision, requested_on: requested, effective_on: requested, ...amounts});
+    } catch (reason) { error.hidden = false; error.textContent = reason.message; }
+    finally { savingSalary = button.disabled = false; }
+  });
+}
 function renderBenefitsForm() {
   renderLegacyBenefitsForm();
   const payroll = snapshot.payroll;
   if (!payroll.payroll_calendar_editable) return;
   const scheduled = payroll.scheduled_changes?.find(item => item.effective_on === currentDetail?.id);
+  const exit = payroll.scheduled_changes?.find(item => item.operation === 'end_employment');
+  const paused = payroll.employment_active === false;
+  select('#detail-title').textContent = I18n.translate('Empleo y beneficios');
+  if (exit && !scheduled) {
+    renderEmploymentExit(payroll, exit);
+    for (const item of payroll.scheduled_changes.filter(item => item !== exit)) {
+      const button = document.createElement('button');
+      button.className = 'setting-row';
+      button.textContent = dateLabel(item.effective_on, true);
+      button.addEventListener('click', () => openDetail('benefits', item.effective_on));
+      select('#detail-content').append(button);
+    }
+    return;
+  }
+  if (payroll.previous_benefits && !scheduled) renderPreviousBenefits(payroll);
+  if (payroll.employment_transition_editable && !paused && !payroll.previous_benefits && !payroll.scheduled_changes?.length) renderEmploymentExit(payroll, null);
   const values = scheduled || {...payroll.rates, monthly_salary: payroll.monthly_salary, employer_name: payroll.employer,
     pay_schedule: payroll.pay_schedule, espp_calendar: payroll.espp_calendar};
   const translate = value => I18n.translate(value);
@@ -1391,12 +1585,27 @@ function renderBenefitsForm() {
     const association = select('#employment-association-enabled').checked;
     select('#benefit-espp').disabled = !espp;
     select('#benefit-personal').disabled = select('#benefit-employer').disabled = !association;
+    for (const key of ['espp', 'personal', 'employer']) {
+      const input = select(`#benefit-${key}`);
+      input.closest('label').hidden = input.disabled;
+    }
     select('#employment-purchases').hidden = !espp;
   };
   select('#employment-frequency').addEventListener('change', updateSchedule);
   select('#employment-espp-enabled').addEventListener('change', updateBenefits);
   select('#employment-association-enabled').addEventListener('change', updateBenefits);
   updateSchedule(); updateBenefits();
+  if (paused) {
+    for (const key of ['espp', 'association']) select(`#benefit-${key}-correct`).closest('label').hidden = true;
+  }
+  if (paused && !scheduled) {
+    select('#detail-eyebrow').textContent = translate('Sin empleo activo');
+    select('.employment-group legend').textContent = translate('Nuevo empleo');
+    select('#employment-name').value = select('#employment-salary').value = '';
+    if (payroll.scheduled_changes?.length) form.hidden = true;
+    form.querySelector('button[type=submit]').textContent = translate('Guardar nuevo empleo');
+    if (notes[0]) notes[0].textContent = translate('Puedes activar cada beneficio cuando te confirmen la fecha.');
+  }
   if (scheduled?.espp_balance != null) {
     select('#benefit-espp-correct').checked = true;
     select('#benefit-espp-correct').dispatchEvent(new Event('change'));
@@ -1410,7 +1619,7 @@ function renderBenefitsForm() {
   }
   const changes = payroll.scheduled_changes || [];
   if (changes.length) {
-    form.insertAdjacentHTML('beforebegin', `<section class="employment-scheduled"><h3>${translate('Cambios programados')}</h3>${changes.map(item => `<button type="button" class="setting-row" data-employment-edit="${item.effective_on}"><span>${escapeHTML(dateLabel(item.effective_on, true))}<small>${escapeHTML(item.employer_name || translate('Empleo y beneficios'))}</small></span>${icon('chevron-right')}</button>`).join('')}${scheduled ? `<button type="button" id="employment-cancel" class="text-action">${translate('Cancelar este cambio')}</button><div id="employment-cancel-confirm" hidden><p>${translate('Se conservar\u00e1 la configuraci\u00f3n anterior.')} ${escapeHTML(dateLabel(scheduled.effective_on, true))}</p><button type="button" id="employment-cancel-apply" class="text-action">${translate('Confirmar cancelaci\u00f3n')}</button></div>` : ''}</section>`);
+    form.insertAdjacentHTML('beforebegin', `<section class="employment-scheduled"><h3>${translate('Cambios programados')}</h3>${changes.filter(item => item !== exit).map(item => `<button type="button" class="setting-row" data-employment-edit="${item.effective_on}"><span>${escapeHTML(dateLabel(item.effective_on, true))}<small>${escapeHTML(item.employer_name || translate('Empleo y beneficios'))}</small></span>${icon('chevron-right')}</button>`).join('')}${scheduled ? `<button type="button" id="employment-cancel" class="text-action">${translate('Cancelar este cambio')}</button><div id="employment-cancel-confirm" hidden><p>${translate('Se conservar\u00e1 la configuraci\u00f3n anterior.')} ${escapeHTML(dateLabel(scheduled.effective_on, true))}</p><button type="button" id="employment-cancel-apply" class="text-action">${translate('Confirmar cancelaci\u00f3n')}</button></div>` : ''}</section>`);
     all('[data-employment-edit]').forEach(button => button.addEventListener('click', () => { if (!savingSalary) openDetail('benefits', button.dataset.employmentEdit); }));
     select('#employment-cancel')?.addEventListener('click', () => { select('#employment-cancel-confirm').hidden = false; });
     select('#employment-cancel-apply')?.addEventListener('click', async () => {
@@ -1456,6 +1665,7 @@ function renderLegacyBenefitsForm() {
       const change = {revision, requested_on: requested, effective_on: value('#benefit-date'), espp: value('#benefit-espp'), personal: value('#benefit-personal'), employer: value('#benefit-employer')};
       if (payroll.payroll_calendar_editable) {
         change.monthly_salary = value('#employment-salary');
+        if (decimal(change.monthly_salary) <= 0n) throw new Error(I18n.translate('El salario debe ser positivo.'));
         change.employer_name = value('#employment-name');
         const monthly = value('#employment-frequency') === 'monthly';
         change.pay_schedule = {frequency: monthly ? 'monthly' : 'semimonthly', day: Number(value('#employment-day'))};
@@ -1501,6 +1711,12 @@ function renderPayrollDetail(kind) {
     rows[2].lastElementChild.textContent = calendar.enabled ? calendar.months.map(month => `${calendar.day === 31 ? I18n.translate('Fin de mes') : calendar.day} ${new Intl.DateTimeFormat(I18n.locale, {month: 'short', timeZone: 'UTC'}).format(new Date(Date.UTC(2026, month - 1, 1)))}`).join(' \u00b7 ') : I18n.translate('Compras desactivadas');
     select('#detail-content .coverage-text').textContent = `${I18n.translate('Proyecci\u00f3n al')} ${dateLabel(payroll.as_of, true)}. ${I18n.translate('Estimaci\u00f3n en CRC, no efectivo confirmado en USD.')}`;
     if (!calendar.enabled) select('#detail-content .detail-callout').textContent = I18n.translate('Compras desactivadas. El saldo acumulado se conserva hasta una correcci\u00f3n expl\u00edcita o una compra programada.');
+  }
+  if (payroll.previous_benefits) {
+    const previous = payroll.previous_benefits;
+    const remaining = kind === 'association' ? decimal(previous.personal) + decimal(previous.employer) : decimal(previous.espp);
+    if (remaining > 0n) select('#detail-content .detail-callout').insertAdjacentHTML('beforebegin',
+      line(I18n.translate('Del empleo anterior (incluido)'), money(decimalString(remaining), 'CRC')));
   }
   if (payroll.benefits_editable) select('#detail-content').insertAdjacentHTML('beforeend', `<div class="form-actions"><button id="benefits-edit" class="text-action" type="button" ${Portal.enabled && !snapshot.remote_editing?.enabled ? 'disabled' : ''}>${icon('sliders-horizontal')}${I18n.translate('Configurar aportes')}</button></div>`);
 }
@@ -1778,12 +1994,17 @@ async function load(userInitiated = false) {
       data = await response.json();
     }
     validateSnapshot(data);
+    if (Portal.enabled) {
+      await checkDeviceProfile(data);
+      if (!Portal.connected) return;
+    }
     if (!snapshot && data.demo && preference('privacy', '') === '') hiddenAmounts = false;
     snapshot = data;
     failedRefresh = false;
     select('#mode-badge').textContent = data.demo ? 'DEMO' : 'LOCAL';
     select('#mode-badge').classList.toggle('demo', data.demo);
     render();
+    scheduleDeviceBackup();
     if (userInitiated) showToast(Portal.enabled ? (Portal.cached ? 'Mostrando copia guardada' : 'Resumen publicado actualizado') : 'Resumen local actualizado');
   } catch {
     failedRefresh = true;
@@ -1794,7 +2015,7 @@ async function load(userInitiated = false) {
     }
   } finally { pending = false; select('#refresh').disabled = false; select('#refresh').classList.remove('spinning'); }
 }
-function setPrivacy(value) { hiddenAmounts = value; savePreference('privacy', value); renderPrivacy(); render(); icons(); }
+function setPrivacy(value) { hiddenAmounts = value; savePreference('privacy', value); markDeviceChange(); renderPrivacy(); render(); icons(); }
 document.addEventListener('portal-connected', () => { document.body.classList.add('connected'); load(); loadMarket(); });
 document.addEventListener('portal-edit-permission', renderRemoteEdits);
 document.addEventListener('portal-disconnected', () => {
@@ -1822,6 +2043,7 @@ new ResizeObserver(() => { if (snapshot && ['resumen', 'rendimiento'].includes(c
 all('[data-currency]').forEach(button => button.addEventListener('click', () => {
   currency = button.dataset.currency;
   savePreference('currency', currency);
+  markDeviceChange();
   updateCurrency(); render();
 }));
 function updateCurrency() { all('[data-currency]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.currency === currency))); select('#default-currency').value = currency; }

@@ -121,22 +121,26 @@ const DexPlan = (() => {
   }
 
   function renderGoals() {
-    const thresholds = [10000, 25000, 50000, 100000, 250000, 500000, 750000, 1000000];
-    const total = selectedTotal();
-    const net = total.net == null ? null : decimal(total.net);
-    const target = decimal('1000000');
-    const visible = net != null && !hiddenAmounts;
-    const percent = visible ? Math.min(100, Number(positive(net) * 1000n / target) / 10) : 0;
-    const next = net == null ? null : thresholds.find(amount => decimal(String(amount)) > net);
-    return `<section class="wealth-goal" aria-label="${I18n.translate('Objetivo patrimonial')}"><p class="small-label">Objetivo patrimonial</p><h2 data-no-translate>USD 1M</h2>
-      ${line('Patrimonio actual', net == null ? '\u2014' : value(net))}
-      <div class="wealth-progress" ${visible ? '' : 'hidden'}><progress max="100" value="${percent}" aria-label="${I18n.translate('Progreso hacia 1M')}"></progress><span data-no-translate>${percent.toLocaleString(I18n.locale)}%</span></div>
-      ${line('Falta para 1M', net == null ? '\u2014' : value(positive(target - net)))}
-      ${caption('Todo USD, con las fuentes seleccionadas y las restas aplicadas.')}</section>
-      <ol class="wealth-milestones" aria-label="${I18n.translate('Hitos de patrimonio')}">${thresholds.map(amount => {
-        const reached = visible && net >= decimal(String(amount));
-        const upcoming = visible && amount === next;
-        return `<li data-wealth-target="${amount}" class="${reached ? 'reached' : upcoming ? 'upcoming' : ''}"><span class="wealth-marker" aria-hidden="true">${reached ? icon('check') : upcoming ? icon('chevron-right') : ''}</span><strong data-no-translate>USD ${amount === 1000000 ? '1M' : amount / 1000 + 'k'}</strong><span class="small-label">${!visible ? '\u2014' : reached ? 'Alcanzada' : upcoming ? 'Pr\u00f3xima meta' : 'Pendiente'}</span></li>`;
+    if (hiddenAmounts) return `<section class="wealth-goal"><h2>Trofeos</h2>${caption('Importes ocultos')}</section>`;
+    const thresholds = [1000, 5000, 10000, 15000, 25000, 35000, 50000, 75000, 100000, 150000, 200000, 250000, 350000, 500000, 750000,
+      ...Array.from({length: 17}, (_, index) => 1000000 + index * 250000)];
+    const tiers = ['Bronce', 'Plata', 'Oro', 'Platino', 'Diamante', 'Obsidiana', 'Titanio', 'Zafiro', '\u00c9lite', 'Legendario'];
+    const awards = snapshot.history?.trophies || {};
+    const net = snapshot.history?.trophy_verified && snapshot.total_usd.net != null ? decimal(snapshot.total_usd.net) : null;
+    const next = thresholds.find(amount => !awards[amount]);
+    const target = decimal(String(next || thresholds.at(-1)));
+    const percent = net == null ? 0 : Math.min(100, Number(positive(net) * 1000n / target) / 10);
+    const label = amount => `USD ${amount >= 1000000 ? (amount / 1000000).toLocaleString(I18n.locale) + 'M' : amount / 1000 + 'k'}`;
+    return `<section class="wealth-goal"><p class="small-label">Trofeos</p><h2>${next ? label(next) : I18n.translate('Coleccion completa')}</h2>
+      ${net == null ? caption('Pendiente de verificar el patrimonio total') : line('Patrimonio total', value(net))}
+      <div class="wealth-progress" ${net == null ? 'hidden' : ''}><progress max="100" value="${percent}" aria-label="${I18n.translate('Objetivo patrimonial')}"></progress><span data-no-translate>${percent.toLocaleString(I18n.locale)}%</span></div>
+      ${next && net != null ? line('Falta', value(positive(target - net))) : ''}
+      ${caption('Total en USD con restas, sin filtros de visualizacion.')}</section>
+      <ol class="wealth-milestones" aria-label="${I18n.translate('Hitos de patrimonio')}">${thresholds.map((amount, index) => {
+        const tier = amount < 1000000 ? Math.floor(index / 3) : 4 + Math.floor(amount / 1000000);
+        const earned = awards[amount];
+        const upcoming = amount === next;
+        return `<li data-wealth-target="${amount}" data-tier="${tier}" class="${earned ? 'reached' : upcoming ? 'upcoming' : ''}"><span class="wealth-marker" aria-hidden="true">${amount === thresholds.at(-1) ? '&#9733;' : 'D'}</span><div><strong data-no-translate>${label(amount)}</strong><small>${I18n.translate(tiers[tier])}</small></div><span class="small-label">${earned ? `<time datetime="${escapeHTML(earned)}">${escapeHTML(dateLabel(earned, true))}</time>` : upcoming ? 'Pr\u00f3xima meta' : 'Pendiente'}</span></li>`;
       }).join('')}</ol>`;
   }
 
@@ -198,7 +202,7 @@ const DexPlan = (() => {
     return `<section><div class="section-heading"><h2>${reportMode === 'year' ? 'Ficha anual' : 'Resumen mensual'}</h2>${action('Exportar informe privado', 'download', `id="plan-export" ${hiddenAmounts || !lastReport ? 'disabled' : ''}`)}</div>
       <div class="plan-fields"><label>Informe<select id="report-mode"><option value="month" ${reportMode === 'month' ? 'selected' : ''}>Mensual</option><option value="year" ${reportMode === 'year' ? 'selected' : ''}>Anual</option></select></label><label>Periodo<select id="report-period">${periods.map(period => `<option ${period === reportPeriod ? 'selected' : ''}>${period}</option>`).join('')}</select></label></div>
       ${lastReport ? caption(`Cortes disponibles: ${dateLabel(lastReport.first, true)} a ${dateLabel(lastReport.last, true)}. Puede ser un periodo parcial.`) : ''}${comparisonMarkup(lastReport)}
-      </section><section><h3>Objetivo patrimonial</h3>${line('Meta final', '<span data-no-translate>USD 1M</span>')}
+      </section><section><h3>Objetivo patrimonial</h3>${line('Meta final', '<span data-no-translate>USD 5M</span>')}
       <h3>Pr\u00f3ximas fechas</h3>${calendar().filter(item => item.date >= today()).slice(0, 5).map(item => line(item.name, escapeHTML(dateLabel(item.date, true)))).join('') || caption('Sin fechas pendientes.')}</section>`;
   }
 

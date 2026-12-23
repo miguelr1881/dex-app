@@ -249,6 +249,7 @@ const Portal = (() => {
       try { localStorage.removeItem('dex.portal-settings'); } catch {}
       try { localStorage.removeItem('dex.portal-auto-edit'); localStorage.removeItem('dex.portal-auto-connect-disabled'); } catch {}
       linkedConfig = null;
+      document.dispatchEvent(new Event('dex-device-forgotten'));
       field('google-configuration').hidden = false;
       field('google-form').reset();
       clear();

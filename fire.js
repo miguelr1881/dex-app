@@ -137,7 +137,7 @@ const DexFire = (() => {
         const plaintext = await crypto.subtle.decrypt({name: 'AES-GCM', iv: record.nonce, additionalData: new TextEncoder().encode(identity)}, record.key, record.ciphertext);
         restored = checked(JSON.parse(new TextDecoder().decode(plaintext)));
       }
-      if (revision && (!record || record.remoteRevision !== revision)) {
+      if (revision && !(record && preference('fire-dirty', '') === 'true') && (Portal.enabled || !record || record.remoteRevision !== revision)) {
         const remote = snapshot.planning.device_settings.fire;
         restored = remote == null ? null : checked(remote);
       }
@@ -160,6 +160,8 @@ const DexFire = (() => {
     await privateRecord('write', {key, nonce, ciphertext, remoteRevision}, identity);
     if (profile() !== identity) throw new Error('El perfil ha cambiado');
     loading = ''; owner = identity; restoredRevision = remoteRevision; settings = next; storageError = false; renderKey = ''; chartIndex = null;
+    if (Portal.enabled) savePreference('fire-dirty', true);
+    document.dispatchEvent(new Event('dex-fire-configured'));
     render(true);
   }
   async function exportSettings() {
@@ -371,5 +373,6 @@ const DexFire = (() => {
     document.addEventListener('blur', event => { if (event.target.id === 'fire-retirement') requestAnimationFrame(() => render()); }, true);
     globalThis.addEventListener('resize', () => { if (document.querySelector('#fire-chart')) requestAnimationFrame(paint); });
   }
-  return {calculate, payment, ageOn, configure, exportSettings, render, form, get saving() { return saving; }};
+  function useRemote() { loading = ''; restoredRevision = null; renderKey = ''; }
+  return {calculate, payment, ageOn, configure, exportSettings, useRemote, render, form, get saving() { return saving; }};
 })();

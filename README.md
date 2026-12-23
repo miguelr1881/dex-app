@@ -1,6 +1,6 @@
 # DEX Web
 
-Build: 0.9.1-access1. GitHub Pages interface with optional encrypted summary reading.
+Build: 0.9.3-preview4. GitHub Pages interface with optional encrypted summary reading.
 The private daily workflow publishes only data/dex-snapshot.json (AES-256-GCM).
 Never upload a decryption key, credentials, private source or plaintext financial data.
 
@@ -33,9 +33,9 @@ FIRE uses current selected net worth without assumed future contributions. House
 cash/mortgage scenarios are illustrative, not financial advice. Restricted ROP
 is shown separately, never automatically released at a given age.
 FIRE assumptions are encrypted locally in dex-fire-v1, separately from pairing.
-Settings > Another device can explicitly back up preferences and FIRE through the
-existing private planning queue. Wait for processing before switching devices and
-repeat after local changes. Link the new device with the existing snapshot key to
+Settings > Another device supports manual and opt-in automatic backups of preferences
+and FIRE. Automatic submission requires the linked app open, online and authorized
+to edit. Wait for confirmation before switching. Link with the existing snapshot key to
 restore the applied settings. No new service or authentication system is needed.
 The local key shares browser storage: this protects neither against an unlocked
 device nor malicious same-origin code. Unbacked changes are lost when storage clears.
